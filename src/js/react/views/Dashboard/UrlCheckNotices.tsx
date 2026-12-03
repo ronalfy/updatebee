@@ -1,5 +1,8 @@
 /**
  * Success and failure notice cards for URL checks.
+ *
+ * Each card keeps its own draft. Saving one card stores that draft and the
+ * other card's last saved values.
  */
 import { FormTokenField, ToggleControl } from '@wordpress/components';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
@@ -34,6 +37,82 @@ const tokensToStrings = (
 	return tokens.map( ( token ) =>
 		'string' === typeof token ? token : token.value
 	);
+};
+
+const sameList = ( left: string[], right: string[] ): boolean => {
+	return (
+		left.length === right.length &&
+		left.every( ( value, index ) => value === right[ index ] )
+	);
+};
+
+const samePolicy = ( left: NoticePolicy, right: NoticePolicy ): boolean => {
+	return (
+		sameList( left.successRecipients, right.successRecipients ) &&
+		sameList( left.failureRecipients, right.failureRecipients ) &&
+		left.successSlack === right.successSlack &&
+		left.successDiscord === right.successDiscord &&
+		left.failureSlack === right.failureSlack &&
+		left.failureDiscord === right.failureDiscord
+	);
+};
+
+/**
+ * Payload for one card: its draft, plus the other card as last saved.
+ *
+ * @param saved Last policy the server stored.
+ * @param draft In-progress edits for both cards.
+ * @param card  Card whose button was clicked.
+ */
+const policyForCard = (
+	saved: NoticePolicy,
+	draft: NoticePolicy,
+	card: 'success' | 'failure'
+): NoticePolicy => {
+	if ( 'success' === card ) {
+		return {
+			...saved,
+			successRecipients: draft.successRecipients,
+			successSlack: draft.successSlack,
+			successDiscord: draft.successDiscord,
+		};
+	}
+
+	return {
+		...saved,
+		failureRecipients: draft.failureRecipients,
+		failureSlack: draft.failureSlack,
+		failureDiscord: draft.failureDiscord,
+	};
+};
+
+/**
+ * Keep unsaved edits on the card that was not just saved.
+ *
+ * @param server Policy the server returned.
+ * @param draft  Draft from before the response.
+ * @param card   Card that was saved.
+ */
+const draftAfterSave = (
+	server: NoticePolicy,
+	draft: NoticePolicy,
+	card: 'success' | 'failure'
+): NoticePolicy => {
+	if ( 'success' === card ) {
+		return {
+			...server,
+			failureRecipients: draft.failureRecipients,
+			failureSlack: draft.failureSlack,
+			failureDiscord: draft.failureDiscord,
+		};
+	}
+
+	return {
+		...server,
+		successRecipients: draft.successRecipients,
+		successSlack: draft.successSlack,
+		successDiscord: draft.successDiscord,
+	};
 };
 
 /**
@@ -176,29 +255,48 @@ const UrlCheckNoticeCards = ( props: UrlCheckNoticeCardsProps ) => {
 	const [ savingCard, setSavingCard ] = useState<
 		'success' | 'failure' | null
 	>( null );
+	const [ saved, setSaved ] = useState< NoticePolicy >( notices );
+	const [ draft, setDraft ] = useState< NoticePolicy >( notices );
+	const reported = useRef< NoticePolicy | null >( null );
+
+	useEffect( () => {
+		if (
+			null !== reported.current &&
+			samePolicy( reported.current, notices )
+		) {
+			reported.current = null;
+			return;
+		}
+
+		setSaved( notices );
+		setDraft( notices );
+	}, [ notices ] );
 
 	const save = useCallback(
-		( next: NoticePolicy, card: 'success' | 'failure' ) => {
+		( card: 'success' | 'failure' ) => {
+			const posted = policyForCard( saved, draft, card );
 			setSavingCard( card );
 			sendCommand< { message?: string; notices?: NoticePolicy } >(
 				'updatebee_save_url_check_notices',
 				{
 					nonce: updatebeeDashboard.urlChecksNoticesNonce,
-					success_recipients: next.successRecipients,
-					failure_recipients: next.failureRecipients,
-					success_slack: next.successSlack,
-					success_discord: next.successDiscord,
-					failure_slack: next.failureSlack,
-					failure_discord: next.failureDiscord,
+					success_recipients: posted.successRecipients,
+					failure_recipients: posted.failureRecipients,
+					success_slack: posted.successSlack,
+					success_discord: posted.successDiscord,
+					failure_slack: posted.failureSlack,
+					failure_discord: posted.failureDiscord,
 				},
 				{ allowEmptyArrays: true }
 			)
 				.then( ( response ) => {
-					if ( response.data.data.notices ) {
-						onChange( response.data.data.notices );
-					} else {
-						onChange( next );
-					}
+					const nextSaved = response.data.data.notices ?? posted;
+					reported.current = nextSaved;
+					setSaved( nextSaved );
+					setDraft( ( current ) =>
+						draftAfterSave( nextSaved, current, card )
+					);
+					onChange( nextSaved );
 					onNotify(
 						response.data.data.message ??
 							__( 'URL check notices saved.', 'updatebee' ),
@@ -219,7 +317,7 @@ const UrlCheckNoticeCards = ( props: UrlCheckNoticeCardsProps ) => {
 					setSavingCard( null );
 				} );
 		},
-		[ onChange, onNotify ]
+		[ draft, onChange, onNotify, saved ]
 	);
 
 	return (
@@ -230,20 +328,26 @@ const UrlCheckNoticeCards = ( props: UrlCheckNoticeCardsProps ) => {
 					'Send when a checked URL is healthy or recovered after an update. Nothing is sent until you add a recipient or turn on Slack or Discord.',
 					'updatebee'
 				) }
-				recipients={ notices.successRecipients }
-				slack={ notices.successSlack }
-				discord={ notices.successDiscord }
+				recipients={ draft.successRecipients }
+				slack={ draft.successSlack }
+				discord={ draft.successDiscord }
 				isSaving={ null !== savingCard }
 				onRecipientsChange={ ( successRecipients ) =>
-					onChange( { ...notices, successRecipients } )
+					setDraft( ( current ) => ( {
+						...current,
+						successRecipients,
+					} ) )
 				}
 				onSlackChange={ ( successSlack ) =>
-					onChange( { ...notices, successSlack } )
+					setDraft( ( current ) => ( { ...current, successSlack } ) )
 				}
 				onDiscordChange={ ( successDiscord ) =>
-					onChange( { ...notices, successDiscord } )
+					setDraft( ( current ) => ( {
+						...current,
+						successDiscord,
+					} ) )
 				}
-				onSave={ () => save( notices, 'success' ) }
+				onSave={ () => save( 'success' ) }
 			/>
 			<NoticeCard
 				title={ __( 'Failure notices', 'updatebee' ) }
@@ -251,20 +355,26 @@ const UrlCheckNoticeCards = ( props: UrlCheckNoticeCardsProps ) => {
 					'Send when a checked URL regresses, was already failing, or the check did not finish. Nothing is sent until you add a recipient or turn on Slack or Discord.',
 					'updatebee'
 				) }
-				recipients={ notices.failureRecipients }
-				slack={ notices.failureSlack }
-				discord={ notices.failureDiscord }
+				recipients={ draft.failureRecipients }
+				slack={ draft.failureSlack }
+				discord={ draft.failureDiscord }
 				isSaving={ null !== savingCard }
 				onRecipientsChange={ ( failureRecipients ) =>
-					onChange( { ...notices, failureRecipients } )
+					setDraft( ( current ) => ( {
+						...current,
+						failureRecipients,
+					} ) )
 				}
 				onSlackChange={ ( failureSlack ) =>
-					onChange( { ...notices, failureSlack } )
+					setDraft( ( current ) => ( { ...current, failureSlack } ) )
 				}
 				onDiscordChange={ ( failureDiscord ) =>
-					onChange( { ...notices, failureDiscord } )
+					setDraft( ( current ) => ( {
+						...current,
+						failureDiscord,
+					} ) )
 				}
-				onSave={ () => save( notices, 'failure' ) }
+				onSave={ () => save( 'failure' ) }
 			/>
 		</div>
 	);

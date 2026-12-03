@@ -83,6 +83,13 @@ class LogsTest extends TestCase {
 		$this->assertContains(
 			array(
 				'hook'     => 'pre_auto_update',
+				'priority' => 0,
+			),
+			$hooks
+		);
+		$this->assertContains(
+			array(
+				'hook'     => 'pre_auto_update',
 				'priority' => 10,
 			),
 			$hooks

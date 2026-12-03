@@ -242,16 +242,17 @@ class Init {
 				$started = true;
 			}
 			if ( $started ) {
-				// Baseline after the UUID exists and before the direct updater call.
-				// The follow-up runs when that call returns, before finally closes the batch.
-				// The action those calls can nest into does not fetch: it did not open this batch.
-				Url_Check_Runner::capture_baseline( $run_id );
+				// pre_auto_update stores the baseline after WordPress accepts an offer.
+				// The follow-up runs when this call returns, before finally closes the batch.
+				// A nested action does not fetch: it did not open this batch.
 				try {
 					wp_maybe_auto_update();
 				} catch ( \Throwable $thrown ) {
 					$failed = $thrown;
 				}
-				Url_Check_Runner::capture_follow_up( $run_id );
+				if ( Url_Check_Runner::has_baseline( $run_id ) ) {
+					Url_Check_Runner::capture_follow_up( $run_id );
+				}
 			}
 		} finally {
 			Logs::end_batch( 'automatic' );

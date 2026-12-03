@@ -8,6 +8,7 @@
 namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
+use UpdateBee\Abilities\Manual_Run;
 use UpdateBee\Logs;
 use UpdateBee\Tables\Table_Url_Check_Results;
 use UpdateBee\Updates\Init;
@@ -502,11 +503,10 @@ class UrlCheckRunnerTest extends TestCase {
 	}
 
 	/**
-	 * Cron fetches when it opens the batch, and the nested action during a force run does not.
+	 * A forced run with no accepted offer does not fetch, including from the nested action.
 	 */
-	public function test_forced_run_does_not_fetch_from_the_automatic_action(): void {
+	public function test_forced_run_without_an_accepted_offer_does_not_fetch(): void {
 		$this->add_check();
-		$this->queue( $this->response( 200, 'ok' ) );
 		$this->queue( $this->response( 200, 'ok' ) );
 		MonkeyFunctions\when( 'add_action' )->justReturn( true );
 		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
@@ -521,26 +521,69 @@ class UrlCheckRunnerTest extends TestCase {
 
 		Init::run_auto_updates();
 
+		$this->assertSame( array(), $this->calls );
+	}
+
+	/**
+	 * A forced run fetches once before and once after the offer WordPress accepts.
+	 *
+	 * The nested action does not add a pass of its own.
+	 */
+	public function test_forced_run_fetches_once_around_an_accepted_offer(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		$this->queue( $this->response( 200, 'ok' ) );
+		MonkeyFunctions\when( 'add_action' )->justReturn( true );
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_action' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
+			static function (): void {
+				Logs::begin_automatic_batch();
+				Logs::capture_automatic_url_baseline();
+				Logs::end_automatic_batch();
+			}
+		);
+
+		Init::run_auto_updates();
+
 		$this->assertCount( 2, $this->calls );
 		$this->assertSame( 'healthy', Table_Url_Check_Results::rows_for_batch( self::BATCH_ID )[0]['outcome'] );
 	}
 
 	/**
-	 * An automatic action that opens the batch fetches once before and once after.
+	 * An automatic action fetches once before and once after an accepted offer.
 	 */
-	public function test_cron_action_fetches_around_the_batch_it_opens(): void {
+	public function test_cron_action_fetches_around_an_accepted_offer(): void {
 		$this->add_check();
 		$this->queue( $this->response( 200, 'ok' ) );
 		$this->queue( $this->response( 200, 'ok' ) );
 
 		Logs::begin_automatic_batch();
 		$batch_id = Logs::current_batch_id();
+		Logs::capture_automatic_url_baseline();
+		Logs::capture_automatic_url_baseline();
 		Logs::end_automatic_batch();
 
 		$this->assertSame( self::BATCH_ID, $batch_id );
 		$this->assertNull( Logs::current_batch_id() );
 		$this->assertCount( 2, $this->calls );
 		$this->assertSame( 'healthy', Table_Url_Check_Results::rows_for_batch( self::BATCH_ID )[0]['outcome'] );
+	}
+
+	/**
+	 * Disabled, locked, and held-only runs open a batch and do not fetch.
+	 */
+	public function test_automatic_batch_without_an_accepted_offer_does_not_fetch(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+
+		Logs::begin_automatic_batch();
+		Logs::end_automatic_batch();
+
+		$this->assertSame( array(), $this->calls );
+		$this->assertSame( array(), Table_Url_Check_Results::rows_for_batch( self::BATCH_ID ) );
+		$this->assertNull( Logs::current_batch_id() );
 	}
 
 	/**
@@ -650,6 +693,72 @@ class UrlCheckRunnerTest extends TestCase {
 		Runner::capture_core_baseline();
 		$this->assertCount( 1, $this->calls );
 		$this->assertSame( self::BATCH_ID, Runner::manual_batch_id() );
+	}
+
+	/**
+	 * Translation updates fetch from update-core.php after the nonce and capability pass.
+	 */
+	public function test_translation_update_captures_a_baseline_when_authorized(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The translation hook reads the current admin page.
+		$GLOBALS['pagenow'] = 'plugins.php';
+		$this->allow_update( 'update_languages', 'upgrade-translations' );
+
+		Runner::capture_translation_baseline();
+		$this->assertSame( array(), $this->calls );
+		$this->assertNull( Runner::manual_batch_id() );
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The translation hook reads the current admin page.
+		$GLOBALS['pagenow'] = 'update-core.php';
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
+		unset( $_REQUEST['_wpnonce'] );
+		Runner::capture_translation_baseline();
+		$this->assertSame( array(), $this->calls );
+		$this->assertNull( Runner::manual_batch_id() );
+
+		$this->allow_update( 'update_languages', 'upgrade-translations' );
+		Runner::capture_translation_baseline();
+
+		$this->assertCount( 1, $this->calls );
+		$this->assertSame( self::BATCH_ID, Runner::manual_batch_id() );
+	}
+
+	/**
+	 * A completed exact-version request replays and does not fetch again.
+	 */
+	public function test_exact_version_replay_does_not_fetch(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		update_option(
+			'updatebee_manual_run_' . self::BATCH_ID,
+			array(
+				'type'       => 'plugin',
+				'id'         => 'hello.php',
+				'version'    => '2.0',
+				'status'     => 'completed',
+				'updated_at' => time(),
+				'result'     => array(
+					'run_id'   => self::BATCH_ID,
+					'status'   => 'completed',
+					'replayed' => false,
+				),
+			)
+		);
+
+		$result = Manual_Run::install_plugin(
+			array(
+				'file'       => 'hello.php',
+				'version'    => '2.0',
+				'request_id' => self::BATCH_ID,
+			)
+		);
+
+		$this->assertIsArray( $result );
+		$this->assertTrue( $result['replayed'] );
+		$this->assertSame( self::BATCH_ID, $result['run_id'] );
+		$this->assertSame( array(), $this->calls );
 	}
 
 	/**
@@ -805,6 +914,7 @@ class UrlCheckRunnerTest extends TestCase {
 				array( 'admin_action_upgrade-theme', 0 ),
 				array( 'admin_action_do-core-upgrade', 0 ),
 				array( 'admin_action_do-core-reinstall', 0 ),
+				array( 'admin_action_do-translation-upgrade', 0 ),
 				array( 'requests-requests.before_redirect', 0 ),
 				array( 'requests-request.progress', 0 ),
 				array( 'http_api_curl', 0 ),

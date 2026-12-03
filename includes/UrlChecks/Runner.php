@@ -20,10 +20,11 @@ use UpdateBee\Tables\Table_Url_Checks;
 /**
  * Run the before and after passes for one update UUID.
  *
- * Forced runs call this around wp_maybe_auto_update(). Cron calls it only when
- * the wp_maybe_auto_update action opened the batch. Manual runs capture the
- * baseline before maintenance mode and the follow-up on shutdown, before the
- * manual batch closes. A nested automatic action does not fetch again.
+ * Automatic runs capture the baseline on pre_auto_update, after WordPress accepts
+ * an offer and before maintenance mode. The follow-up runs only for a batch that
+ * took that baseline. Manual runs capture the baseline before maintenance mode
+ * and the follow-up on shutdown, before the manual batch closes. A nested
+ * automatic action does not fetch again.
  */
 class Runner {
 
@@ -130,8 +131,8 @@ class Runner {
 	/**
 	 * Register the manual-request hooks.
 	 *
-	 * Forced and cron passes are called from the batch they belong to, so a
-	 * nested wp_maybe_auto_update does not register a second fetch.
+	 * Manual passes register here. Automatic passes are called from the batch
+	 * they belong to, so a nested wp_maybe_auto_update does not register a second fetch.
 	 */
 	public function run(): void {
 		add_action( 'wp_ajax_update-plugin', array( self::class, 'capture_ajax_plugin_baseline' ), 0 );
@@ -142,6 +143,7 @@ class Runner {
 		add_action( 'admin_action_upgrade-theme', array( self::class, 'capture_single_theme_baseline' ), 0 );
 		add_action( 'admin_action_do-core-upgrade', array( self::class, 'capture_core_baseline' ), 0 );
 		add_action( 'admin_action_do-core-reinstall', array( self::class, 'capture_core_baseline' ), 0 );
+		add_action( 'admin_action_do-translation-upgrade', array( self::class, 'capture_translation_baseline' ), 0 );
 		add_action( 'requests-requests.before_redirect', array( self::class, 'limit_redirect_hop' ), 0, 4 );
 		add_action( 'requests-request.progress', array( self::class, 'limit_request_progress' ), 0, 3 );
 		add_action( 'http_api_curl', array( self::class, 'limit_curl_transfer' ), 0, 3 );
@@ -168,6 +170,19 @@ class Runner {
 		self::$unrecorded       = array();
 		self::$clock            = null;
 		self::$request_deadline = null;
+	}
+
+	/**
+	 * Whether this run already stored a baseline pass.
+	 *
+	 * The flag is set when the baseline starts, including a pass with no enabled
+	 * checks. Follow-up callers use it to skip runs that never accepted an offer.
+	 *
+	 * @param string $batch_id Version 4 UUID.
+	 * @return bool
+	 */
+	public static function has_baseline( string $batch_id ): bool {
+		return isset( self::$baselined[ $batch_id ] );
 	}
 
 	/**
@@ -344,6 +359,23 @@ class Runner {
 
 		$theme = urldecode( $theme );
 		if ( ! self::request_is_authorized( 'update_themes', 'upgrade-theme_' . $theme ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for an authorized manual translation update.
+	 *
+	 * WordPress fires this action from admin.php before update-core.php runs the language pack upgrader.
+	 */
+	public static function capture_translation_baseline(): void {
+		if ( 'update-core.php' !== self::current_page() ) {
+			return;
+		}
+
+		if ( ! self::request_is_authorized( 'update_languages', 'upgrade-translations' ) ) {
 			return;
 		}
 
