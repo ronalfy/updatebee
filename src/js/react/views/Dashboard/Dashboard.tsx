@@ -20,8 +20,12 @@ const resolveInitialSubtab = (): DashboardSubtab =>
 
 /**
  * Automatic-update form. Its save bar stays off the URL checks tab.
+ *
+ * @param props            Whether the updates tab is the one on screen.
+ * @param props.showFooter
  */
-const UpdatesTab = () => {
+const UpdatesTab = ( props: { showFooter: boolean } ) => {
+	const { showFooter } = props;
 	const methods = useForm< DashboardSettingsForm >( {
 		defaultValues: dashboardSettingsDefaults,
 	} );
@@ -38,7 +42,7 @@ const UpdatesTab = () => {
 				>
 					<DashboardUpdateOptions />
 				</ErrorBoundary>
-				<DashboardFooter />
+				<DashboardFooter showSaveBar={ showFooter } />
 			</div>
 		</FormProvider>
 	);
@@ -79,10 +83,10 @@ const Dashboard = () => {
 						{ __( 'URL checks', 'updatebee' ) }
 					</Tabs.Tab>
 				</Tabs.List>
-				<Tabs.Panel value="updates">
-					<UpdatesTab />
+				<Tabs.Panel value="updates" keepMounted>
+					<UpdatesTab showFooter={ 'updates' === activeTab } />
 				</Tabs.Panel>
-				<Tabs.Panel value="checks">
+				<Tabs.Panel value="checks" keepMounted>
 					<UrlChecksMain />
 				</Tabs.Panel>
 			</Tabs.Root>

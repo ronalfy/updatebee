@@ -123,6 +123,84 @@ class UrlCheckNoticesTest extends TestCase {
 	}
 
 	/**
+	 * An unchanged option is still a successful save.
+	 */
+	public function test_unchanged_option_save_succeeds(): void {
+		$stored = null;
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $key, $value, $autoload = null ) use ( &$stored ) {
+				unset( $key, $autoload );
+
+				$stored = $value;
+				return false;
+			}
+		);
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function () use ( &$stored ) {
+				return $stored;
+			}
+		);
+
+		$saved = Notices::update(
+			array(
+				'success_slack' => true,
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertTrue( $saved['success_slack'] );
+	}
+
+	/**
+	 * A failed write is not reported as a saved policy.
+	 */
+	public function test_failed_option_write_is_an_error(): void {
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'update_option' )->justReturn( false );
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $fallback = null ) {
+				unset( $key );
+
+				return $fallback;
+			}
+		);
+
+		$saved = Notices::update(
+			array(
+				'success_slack' => true,
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $saved );
+		$this->assertSame( 'url_check_notice_save', $saved->get_error_code() );
+	}
+
+	/**
+	 * A nonempty address that sanitizes to empty is rejected.
+	 */
+	public function test_nonempty_address_that_sanitizes_empty_is_rejected(): void {
+		$calls = 0;
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function () use ( &$calls ) {
+				++$calls;
+				return true;
+			}
+		);
+
+		$saved = Notices::update(
+			array(
+				'failure_recipients' => array( '!!!' ),
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $saved );
+		$this->assertSame( 'url_check_notice_email', $saved->get_error_code() );
+		$this->assertSame( 0, $calls );
+	}
+
+	/**
 	 * A stored network option is read back with defaults for the unset card.
 	 */
 	public function test_multisite_read_fills_defaults(): void {

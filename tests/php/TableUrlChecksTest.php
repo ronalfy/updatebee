@@ -250,6 +250,79 @@ class TableUrlChecksTest extends TestCase {
 	}
 
 	/**
+	 * A URL-only save writes the URL and timestamp, not the other columns.
+	 */
+	public function test_update_url_writes_only_the_url_and_timestamp(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::update_url( 7, 'https://example.com/recipes' );
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( 'https://example.com/recipes', $saved['url'] );
+		$this->assertSame( 'Health', $saved['label'] );
+		$this->assertIsArray( $wpdb->updated );
+		$this->assertSame(
+			array( 'url', 'updated_at' ),
+			array_keys( $wpdb->updated )
+		);
+		$this->assertSame( 'https://example.com/recipes', $wpdb->updated['url'] );
+		$this->assertSame( '2026-12-02 19:00:00', $wpdb->updated['updated_at'] );
+	}
+
+	/**
+	 * A percent-encoded selector is stored as entered.
+	 */
+	public function test_update_settings_keeps_percent_encoding_in_a_selector(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'css_selector' => 'a[href*="%2Fcheck"]',
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( 'a[href*="%2Fcheck"]', $saved['css_selector'] );
+		$this->assertSame( 'a[href*="%2Fcheck"]', $wpdb->updated['css_selector'] );
+	}
+
+	/**
+	 * A label over the character limit is rejected even when its byte length is larger.
+	 */
+	public function test_update_settings_counts_label_characters_not_bytes(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$within_limit = str_repeat( 'é', Table_Url_Checks::MAX_LABEL_LENGTH );
+		$saved        = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'label' => $within_limit,
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( $within_limit, $saved['label'] );
+
+		$too_long = str_repeat( 'é', Table_Url_Checks::MAX_LABEL_LENGTH + 1 );
+		$rejected = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'label' => $too_long,
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $rejected );
+		$this->assertSame( 'url_check_label', $rejected->get_error_code() );
+	}
+
+	/**
 	 * The drawer can replace the URL on the same row.
 	 */
 	public function test_update_settings_can_change_the_url(): void {
@@ -418,6 +491,10 @@ class TableUrlChecksTest extends TestCase {
 			public function get_var( $query ) {
 				if ( is_string( $query ) && str_contains( $query, 'COUNT' ) ) {
 					return (string) $this->count;
+				}
+
+				if ( is_string( $query ) && ( str_contains( $query, 'GET_LOCK' ) || str_contains( $query, 'RELEASE_LOCK' ) ) ) {
+					return '1';
 				}
 
 				return $this->duplicate_id;

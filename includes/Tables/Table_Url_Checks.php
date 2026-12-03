@@ -265,63 +265,67 @@ class Table_Url_Checks extends Tables {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function insert( string $url ) {
-		global $wpdb;
-
 		$clean_url = self::sanitize_url( $url );
 		if ( is_wp_error( $clean_url ) ) {
 			return $clean_url;
 		}
 
-		if ( self::get_count() >= self::MAX_ROWS ) {
-			return new \WP_Error(
-				'url_check_limit',
-				sprintf(
-					/* translators: %d: maximum number of URL checks. */
-					__( 'URL checks are limited to %d.', 'updatebee' ),
-					self::MAX_ROWS
-				)
-			);
-		}
+		return self::with_list_lock(
+			static function () use ( $clean_url ) {
+				global $wpdb;
 
-		if ( self::url_id( $clean_url, 0 ) > 0 ) {
-			return new \WP_Error(
-				'url_check_duplicate',
-				__( 'That URL is already in the list.', 'updatebee' )
-			);
-		}
+				if ( self::get_count() >= self::MAX_ROWS ) {
+					return new \WP_Error(
+						'url_check_limit',
+						sprintf(
+							/* translators: %d: maximum number of URL checks. */
+							__( 'URL checks are limited to %d.', 'updatebee' ),
+							self::MAX_ROWS
+						)
+					);
+				}
 
-		if ( ! is_object( $wpdb ) ) {
-			return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
-		}
+				if ( self::url_id( $clean_url, 0 ) > 0 ) {
+					return new \WP_Error(
+						'url_check_duplicate',
+						__( 'That URL is already in the list.', 'updatebee' )
+					);
+				}
 
-		$now  = current_time( 'mysql' );
-		$data = array(
-			'url'                 => $clean_url,
-			'enabled'             => 1,
-			'label'               => '',
-			'required_phrase'     => '',
-			'css_selector'        => '',
-			'status_code'         => null,
-			'exact_body'          => 0,
-			'exact_selected_text' => 0,
-			'created_at'          => $now,
-			'updated_at'          => $now,
+				if ( ! is_object( $wpdb ) ) {
+					return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+				}
+
+				$now  = current_time( 'mysql' );
+				$data = array(
+					'url'                 => $clean_url,
+					'enabled'             => 1,
+					'label'               => '',
+					'required_phrase'     => '',
+					'css_selector'        => '',
+					'status_code'         => null,
+					'exact_body'          => 0,
+					'exact_selected_text' => 0,
+					'created_at'          => $now,
+					'updated_at'          => $now,
+				);
+
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; writes are not cached.
+				$inserted = $wpdb->insert(
+					static::get_table_name(),
+					$data,
+					array( '%s', '%d', '%s', '%s', '%s', '%d', '%d', '%d', '%s', '%s' )
+				);
+
+				if ( false === $inserted ) {
+					return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+				}
+
+				$data['id'] = isset( $wpdb->insert_id ) ? absint( $wpdb->insert_id ) : 0;
+
+				return self::normalize_row( $data );
+			}
 		);
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; writes are not cached.
-		$inserted = $wpdb->insert(
-			static::get_table_name(),
-			$data,
-			array( '%s', '%d', '%s', '%s', '%s', '%d', '%d', '%d', '%s', '%s' )
-		);
-
-		if ( false === $inserted ) {
-			return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
-		}
-
-		$data['id'] = isset( $wpdb->insert_id ) ? absint( $wpdb->insert_id ) : 0;
-
-		return self::normalize_row( $data );
 	}
 
 	/**
@@ -332,36 +336,58 @@ class Table_Url_Checks extends Tables {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function update_url( int $id, string $url ) {
-		$existing = self::find( $id );
-		if ( null === $existing ) {
-			return new \WP_Error( 'url_check_not_found', __( 'URL check could not be found.', 'updatebee' ) );
-		}
+		return self::with_list_lock(
+			static function () use ( $id, $url ) {
+				global $wpdb;
 
-		$clean_url = self::sanitize_url( $url );
-		if ( is_wp_error( $clean_url ) ) {
-			return $clean_url;
-		}
+				$existing = self::find( $id );
+				if ( null === $existing ) {
+					return new \WP_Error( 'url_check_not_found', __( 'URL check could not be found.', 'updatebee' ) );
+				}
 
-		if ( $clean_url === $existing['url'] ) {
-			return $existing;
-		}
+				$clean_url = self::sanitize_url( $url );
+				if ( is_wp_error( $clean_url ) ) {
+					return $clean_url;
+				}
 
-		if ( self::url_id( $clean_url, (int) $existing['id'] ) > 0 ) {
-			return new \WP_Error(
-				'url_check_duplicate',
-				__( 'That URL is already in the list.', 'updatebee' )
-			);
-		}
+				if ( $clean_url === $existing['url'] ) {
+					return $existing;
+				}
 
-		$existing['url']        = $clean_url;
-		$existing['updated_at'] = current_time( 'mysql' );
+				if ( self::url_id( $clean_url, (int) $existing['id'] ) > 0 ) {
+					return new \WP_Error(
+						'url_check_duplicate',
+						__( 'That URL is already in the list.', 'updatebee' )
+					);
+				}
 
-		$saved = self::write_row( $existing );
-		if ( is_wp_error( $saved ) ) {
-			return $saved;
-		}
+				if ( ! is_object( $wpdb ) ) {
+					return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+				}
 
-		return $existing;
+				$now = current_time( 'mysql' );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; writes are not cached.
+				$updated = $wpdb->update(
+					static::get_table_name(),
+					array(
+						'url'        => $clean_url,
+						'updated_at' => $now,
+					),
+					array( 'id' => (int) $existing['id'] ),
+					array( '%s', '%s' ),
+					array( '%d' )
+				);
+
+				if ( false === $updated ) {
+					return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+				}
+
+				$existing['url']        = $clean_url;
+				$existing['updated_at'] = $now;
+
+				return $existing;
+			}
+		);
 	}
 
 	/**
@@ -374,6 +400,21 @@ class Table_Url_Checks extends Tables {
 	 * @return array<string, mixed>|\WP_Error
 	 */
 	public static function update_settings( int $id, array $settings ) {
+		return self::with_list_lock(
+			static function () use ( $id, $settings ) {
+				return self::update_settings_locked( $id, $settings );
+			}
+		);
+	}
+
+	/**
+	 * Save drawer fields while the list lock is held.
+	 *
+	 * @param int                  $id       Row id.
+	 * @param array<string, mixed> $settings Gear fields.
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function update_settings_locked( int $id, array $settings ) {
 		$existing = self::find( $id );
 		if ( null === $existing ) {
 			return new \WP_Error( 'url_check_not_found', __( 'URL check could not be found.', 'updatebee' ) );
@@ -424,17 +465,10 @@ class Table_Url_Checks extends Tables {
 		}
 
 		$selector = array_key_exists( 'css_selector', $settings )
-			? self::sanitize_limited_text( $settings['css_selector'], self::MAX_SELECTOR_LENGTH )
+			? self::sanitize_selector( $settings['css_selector'] )
 			: (string) $existing['css_selector'];
 		if ( is_wp_error( $selector ) ) {
-			return new \WP_Error(
-				'url_check_selector',
-				sprintf(
-					/* translators: %d: maximum characters. */
-					__( 'CSS selector must be %d characters or fewer.', 'updatebee' ),
-					self::MAX_SELECTOR_LENGTH
-				)
-			);
+			return $selector;
 		}
 
 		$status = array_key_exists( 'status_code', $settings )
@@ -583,7 +617,7 @@ class Table_Url_Checks extends Tables {
 	}
 
 	/**
-	 * Trim text and reject values over the limit. Empty stays empty.
+	 * Trim text and reject values over the character limit. Empty stays empty.
 	 *
 	 * @param mixed $value Raw text.
 	 * @param int   $limit Maximum characters.
@@ -591,11 +625,128 @@ class Table_Url_Checks extends Tables {
 	 */
 	private static function sanitize_limited_text( $value, int $limit ) {
 		$text = is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
-		if ( strlen( $text ) > $limit ) {
+		if ( self::text_length( $text ) > $limit ) {
 			return new \WP_Error( 'url_check_too_long', __( 'That value is too long.', 'updatebee' ) );
 		}
 
 		return $text;
+	}
+
+	/**
+	 * Keep a CSS selector, including percent-encoded characters.
+	 *
+	 * @param mixed $value Raw selector.
+	 * @return string|\WP_Error
+	 */
+	private static function sanitize_selector( $value ) {
+		$text = is_scalar( $value ) ? trim( (string) $value ) : '';
+		if ( '' === $text ) {
+			return '';
+		}
+
+		if ( ! preg_match( '//u', $text ) ) {
+			return new \WP_Error(
+				'url_check_selector',
+				__( 'Enter a valid CSS selector.', 'updatebee' )
+			);
+		}
+
+		if ( preg_match( '/[[:cntrl:]]/', $text ) || str_contains( $text, '<' ) ) {
+			return new \WP_Error(
+				'url_check_selector',
+				__( 'Enter a CSS selector without HTML or control characters.', 'updatebee' )
+			);
+		}
+
+		if ( self::text_length( $text ) > self::MAX_SELECTOR_LENGTH ) {
+			return new \WP_Error(
+				'url_check_selector',
+				sprintf(
+					/* translators: %d: maximum characters. */
+					__( 'CSS selector must be %d characters or fewer.', 'updatebee' ),
+					self::MAX_SELECTOR_LENGTH
+				)
+			);
+		}
+
+		return $text;
+	}
+
+	/**
+	 * Count UTF-8 characters, without requiring the mbstring extension.
+	 *
+	 * @param string $text Text to measure.
+	 * @return int
+	 */
+	private static function text_length( string $text ): int {
+		if ( function_exists( 'mb_strlen' ) ) {
+			return mb_strlen( $text, 'UTF-8' );
+		}
+
+		$count = preg_match_all( '/./u', $text, $characters );
+		unset( $characters );
+
+		if ( false === $count ) {
+			return strlen( $text );
+		}
+
+		return $count;
+	}
+
+	/**
+	 * Run a list change while duplicate checks cannot race another write.
+	 *
+	 * @param callable $callback Locked work. Returns a row or a WP_Error.
+	 * @return mixed
+	 */
+	private static function with_list_lock( callable $callback ) {
+		$locked = self::acquire_list_lock();
+		if ( is_wp_error( $locked ) ) {
+			return $locked;
+		}
+
+		try {
+			return $callback();
+		} finally {
+			self::release_list_lock();
+		}
+	}
+
+	/**
+	 * Hold the list lock until the matching release.
+	 *
+	 * @return true|\WP_Error
+	 */
+	private static function acquire_list_lock() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) ) {
+			return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
+		$locked = $wpdb->get_var(
+			$wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', 'updatebee_url_checks', 5 )
+		);
+		if ( '1' !== (string) $locked ) {
+			return new \WP_Error( 'url_check_save_failed', __( 'URL check could not be saved.', 'updatebee' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Release the list lock acquired for a write.
+	 */
+	private static function release_list_lock(): void {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', 'updatebee_url_checks' ) );
 	}
 
 	/**

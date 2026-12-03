@@ -8,7 +8,13 @@ import {
 	type View,
 } from '@wordpress/dataviews';
 import { TextControl } from '@wordpress/components';
-import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { Button, Card, Stack } from '@wordpress/ui';
 import sendCommand from '../../../utils/SendCommand';
@@ -171,6 +177,8 @@ const UrlChecksMain = () => {
 	const [ pendingDelete, setPendingDelete ] = useState< UrlCheckRow | null >(
 		null
 	);
+	const isDeletingRef = useRef( false );
+	const [ isDeleting, setIsDeleting ] = useState( false );
 	const [ snackbar, setSnackbar ] = useState< SnackbarState >( {
 		isVisible: false,
 		message: '',
@@ -319,11 +327,13 @@ const UrlChecksMain = () => {
 	}, [ checks.length, isBusy, maxRows, newUrl, notify, replaceCheck ] );
 
 	const confirmDelete = useCallback( () => {
-		if ( ! pendingDelete ) {
+		if ( ! pendingDelete || isDeletingRef.current ) {
 			return;
 		}
 
 		const item = pendingDelete;
+		isDeletingRef.current = true;
+		setIsDeleting( true );
 		setIsBusy( true );
 		sendCommand< UrlChecksListPayload >( 'updatebee_delete_url_check', {
 			nonce: item.deleteNonce,
@@ -349,6 +359,8 @@ const UrlChecksMain = () => {
 				);
 			} )
 			.finally( () => {
+				isDeletingRef.current = false;
+				setIsDeleting( false );
 				setIsBusy( false );
 			} );
 	}, [ notify, pendingDelete ] );
@@ -487,6 +499,7 @@ const UrlChecksMain = () => {
 				) }
 				confirmLabel={ __( 'Delete URL check', 'updatebee' ) }
 				isDestructive={ true }
+				isBusy={ isDeleting }
 				onCancel={ () => setPendingDelete( null ) }
 				onConfirm={ () => void confirmDelete() }
 			/>

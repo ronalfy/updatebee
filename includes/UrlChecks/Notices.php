@@ -82,7 +82,12 @@ class Notices {
 			return $clean;
 		}
 
-		self::persist( $clean );
+		if ( ! self::persist( $clean ) ) {
+			return new \WP_Error(
+				'url_check_notice_save',
+				__( 'URL check notices could not be saved.', 'updatebee' )
+			);
+		}
 
 		return $clean;
 	}
@@ -148,17 +153,26 @@ class Notices {
 	/**
 	 * Write the option without autoloading it on a single site.
 	 *
-	 * Multisite stores it in sitemeta, which is not autoloaded onto blog requests.
+	 * A false return from WordPress is a successful no-op when the stored value
+	 * already matches. Any other false return is a failed write.
 	 *
 	 * @param array<string, mixed> $value Normalized policy.
+	 * @return bool True when the policy is stored.
 	 */
-	private static function persist( array $value ): void {
+	private static function persist( array $value ): bool {
 		if ( is_multisite() ) {
-			update_site_option( self::OPTION_KEY, $value );
-			return;
+			if ( update_site_option( self::OPTION_KEY, $value ) ) {
+				return true;
+			}
+
+			return get_site_option( self::OPTION_KEY, null ) === $value;
 		}
 
-		update_option( self::OPTION_KEY, $value, false );
+		if ( update_option( self::OPTION_KEY, $value, false ) ) {
+			return true;
+		}
+
+		return get_option( self::OPTION_KEY, null ) === $value;
 	}
 
 	/**
@@ -195,12 +209,13 @@ class Notices {
 				continue;
 			}
 
-			$email = sanitize_email( (string) $recipient );
-			if ( '' === $email ) {
+			$raw = trim( (string) $recipient );
+			if ( '' === $raw ) {
 				continue;
 			}
 
-			if ( ! is_email( $email ) ) {
+			$email = sanitize_email( $raw );
+			if ( '' === $email || ! is_email( $email ) ) {
 				if ( ! $strict ) {
 					continue;
 				}
