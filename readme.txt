@@ -147,5 +147,7 @@ If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.o
 = 1.4.1 =
 
 * Improved confirmation dialogs for settings and cron events.
+* Fixed missing update run results after bulk plugin and theme updates.
+* Fixed duplicate database index errors during table upgrades.
 
 Please view the Changelog at: https://updatebee.com/changelog/

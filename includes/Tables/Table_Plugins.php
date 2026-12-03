@@ -86,7 +86,6 @@ class Table_Plugins extends Tables {
 			'sanitize'       => 'sanitize_text_field',
 			'validate'       => 'is_string',
 			'prepare_symbol' => '%s',
-			'index'          => true,
 			'mapped_column'  => null,
 		),
 		'notes'                  => array(

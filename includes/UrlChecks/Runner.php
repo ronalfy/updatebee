@@ -101,6 +101,13 @@ class Runner {
 	private static $request_deadline = null;
 
 	/**
+	 * Whether cURL decoded the current response while enforcing the body cap.
+	 *
+	 * @var bool
+	 */
+	private static $curl_decodes = false;
+
+	/**
 	 * URLs whose result row could not be stored.
 	 *
 	 * @var array<int, array<string, mixed>>
@@ -146,6 +153,8 @@ class Runner {
 		add_action( 'admin_action_do-translation-upgrade', array( self::class, 'capture_translation_baseline' ), 0 );
 		add_action( 'requests-requests.before_redirect', array( self::class, 'limit_redirect_hop' ), 0, 4 );
 		add_action( 'requests-request.progress', array( self::class, 'limit_request_progress' ), 0, 3 );
+		add_action( 'requests-requests.before_request', array( self::class, 'reset_transport' ), 0, 0 );
+		add_action( 'requests-requests.before_parse', array( self::class, 'decode_response' ), 0, 1 );
 		add_action( 'http_api_curl', array( self::class, 'limit_curl_transfer' ), 0, 3 );
 	}
 
@@ -170,6 +179,7 @@ class Runner {
 		self::$unrecorded       = array();
 		self::$clock            = null;
 		self::$request_deadline = null;
+		self::$curl_decodes     = false;
 	}
 
 	/**
@@ -616,10 +626,9 @@ class Runner {
 	}
 
 	/**
-	 * Give cURL the same deadline and require an identity body.
+	 * Give cURL the same deadline and cap its decoded body.
 	 *
-	 * The cURL total timer covers the transfer. Identity encoding keeps the write
-	 * callback's byte count equal to the body that will be evaluated.
+	 * The write callback counts decoded bytes before Requests buffers them.
 	 *
 	 * @param mixed $handle  cURL handle.
 	 * @param mixed $request WordPress request arguments. Unused.
@@ -643,10 +652,69 @@ class Runner {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Same deadline, for cURL builds that ignore the millisecond timer.
 		curl_setopt( $handle, CURLOPT_TIMEOUT, max( 1, (int) ceil( $remaining ) ) );
+		$encoding_set = false;
 		if ( defined( 'CURLOPT_ENCODING' ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Keep the capped bytes equal to the decoded body.
-			curl_setopt( $handle, CURLOPT_ENCODING, 'identity' );
+			$encoding_set = curl_setopt( $handle, CURLOPT_ENCODING, 'identity' );
 		}
+		if ( defined( 'CURLOPT_HTTP_CONTENT_DECODING' ) && $encoding_set ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- cURL's write callback enforces the decoded size limit.
+			self::$curl_decodes = curl_setopt( $handle, CURLOPT_HTTP_CONTENT_DECODING, true );
+		}
+	}
+
+	/** Reset transport state before each request and redirect. */
+	public static function reset_transport(): void {
+		self::$curl_decodes = false;
+	}
+
+	/**
+	 * Decode supported encodings before Requests can expand them without a size limit.
+	 *
+	 * @param mixed $response Raw HTTP response.
+	 */
+	public static function decode_response( &$response ): void {
+		if ( ! is_float( self::$request_deadline ) || ! is_string( $response ) ) {
+			return;
+		}
+		$parts = explode( "\r\n\r\n", $response, 2 );
+		if ( 2 !== count( $parts ) || ! preg_match( '/^content-encoding:\s*([^\r\n]+)/im', $parts[0], $match ) ) {
+			return;
+		}
+		$encoding = strtolower( trim( $match[1] ) );
+		if ( self::$curl_decodes && ! in_array( $encoding, array( '', 'identity', 'none' ), true ) ) {
+			$headers  = preg_replace( '/^(?:content-(?:encoding|length)|transfer-encoding):[^\r\n]*\r\n/im', '', $parts[0] . "\r\n" );
+			$response = rtrim( (string) $headers, "\r\n" ) . "\r\n\r\n" . $parts[1];
+			return;
+		}
+		if ( in_array( $encoding, array( '', 'identity', 'none' ), true ) ) {
+			$headers  = preg_replace( '/^content-encoding:[^\r\n]*\r\n/im', '', $parts[0] . "\r\n" );
+			$response = rtrim( (string) $headers, "\r\n" ) . "\r\n\r\n" . $parts[1];
+			return;
+		}
+		if ( ! in_array( $encoding, array( 'gzip', 'deflate' ), true ) ) {
+			self::stop_request( self::ERROR_TRUNCATED );
+		}
+		$body = $parts[1];
+		if ( preg_match( '/^transfer-encoding:\s*chunked\s*$/im', $parts[0] ) && "\x1f\x8b" !== substr( $body, 0, 2 ) ) {
+			$body = \WP_Http::chunkTransferDecode( $body );
+		}
+		if ( preg_match( '/^content-length:\s*(\d+)\s*$/im', $parts[0], $length ) && strlen( $body ) !== (int) $length[1] ) {
+			self::stop_request( self::ERROR_TRUNCATED );
+		}
+		if ( 'gzip' === $encoding ) {
+			$decoded = function_exists( 'gzdecode' ) ? @gzdecode( $body, self::BODY_LIMIT + 1 ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+		} else {
+			$decoded = function_exists( 'gzuncompress' ) ? @gzuncompress( $body, self::BODY_LIMIT + 1 ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+			if ( false === $decoded && function_exists( 'gzinflate' ) ) {
+				$decoded = @gzinflate( $body, self::BODY_LIMIT + 1 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+			}
+		}
+		if ( false === $decoded || strlen( $decoded ) > self::BODY_LIMIT ) {
+			self::stop_request( self::ERROR_TRUNCATED );
+		}
+		$headers  = preg_replace( '/^(?:content-(?:encoding|length)|transfer-encoding):[^\r\n]*\r\n/im', '', $parts[0] . "\r\n" );
+		$response = rtrim( (string) $headers, "\r\n" ) . "\r\nContent-Length: " . strlen( $decoded ) . "\r\n\r\n" . $decoded;
 	}
 
 	/**

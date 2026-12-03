@@ -215,12 +215,27 @@ class Init {
 			define( 'UPDATEBEE_DOING_FORCE_UPDATES', true );
 		}
 
-		$results = array();
-		$capture = static function ( array $update_results ) use ( &$results ): void {
+		$results       = array();
+		$owned_lock    = null;
+		$identify_lock = static function ( $value ) use ( &$owned_lock ) {
+			if ( null !== $owned_lock ) {
+				return $value;
+			}
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Identify the core lock acquisition, not another option update.
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 12 ) as $frame ) {
+				if ( ( $frame['class'] ?? '' ) === 'WP_Upgrader' && 'create_lock' === $frame['function'] ) {
+					$owned_lock = time() . '.' . wp_rand( 100000000, 999999999 );
+					return $owned_lock;
+				}
+			}
+			return $value;
+		};
+		$capture       = static function ( array $update_results ) use ( &$results ): void {
 			$results = $update_results;
 		};
 
 		add_action( 'automatic_updates_complete', $capture );
+		add_filter( 'pre_update_option_auto_updater.lock', $identify_lock, PHP_INT_MAX );
 		add_filter( 'wp_doing_cron', '__return_true' );
 		// The check above cached auto_updater.lock. create_lock() must read the current
 		// row so it can reclaim an expired lock, and must not delete a newer lock.
@@ -249,6 +264,15 @@ class Init {
 					wp_maybe_auto_update();
 				} catch ( \Throwable $thrown ) {
 					$failed = $thrown;
+					if ( null !== $owned_lock ) {
+						global $wpdb;
+						if ( $wpdb instanceof \wpdb ) {
+							$table = esc_sql( $wpdb->options );
+							// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Delete only the lock acquired by this run.
+							$wpdb->query( $wpdb->prepare( "DELETE FROM `{$table}` WHERE option_name = %s AND option_value = %s", 'auto_updater.lock', $owned_lock ) );
+							Run_Record::forget_cached_option( 'auto_updater.lock' );
+						}
+					}
 				}
 				if ( Url_Check_Runner::has_baseline( $run_id ) ) {
 					Url_Check_Runner::capture_follow_up( $run_id );
@@ -257,6 +281,7 @@ class Init {
 		} finally {
 			Logs::end_batch( 'automatic' );
 			remove_filter( 'wp_doing_cron', '__return_true' );
+			remove_filter( 'pre_update_option_auto_updater.lock', $identify_lock, PHP_INT_MAX );
 			remove_action( 'automatic_updates_complete', $capture );
 		}
 
