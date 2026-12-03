@@ -467,7 +467,7 @@ class Runner {
 			return 'recovered';
 		}
 
-		if ( $before_healthy && ! $after_healthy ) {
+		if ( $before_healthy ) {
 			return 'regressed';
 		}
 

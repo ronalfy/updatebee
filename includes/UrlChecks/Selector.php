@@ -489,8 +489,8 @@ class Selector {
 	/**
 	 * Elements in one selector group.
 	 *
-	 * @param \DOMDocument $document Document.
-	 * @param array        $steps    Parsed selector steps.
+	 * @param \DOMDocument                                                          $document Document.
+	 * @param array<int, array{combinator: string, compound: array<string, mixed>}> $steps    Parsed selector steps.
 	 * @return array<int, \DOMElement>
 	 */
 	private static function match_group( \DOMDocument $document, array $steps ): array {
