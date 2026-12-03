@@ -529,6 +529,20 @@ class UrlCheckRunnerTest extends TestCase {
 		Runner::decode_response( $response );
 	}
 
+	/** Brotli decoded by cURL does not reuse the encoded content length. */
+	public function test_curl_decoded_brotli_response(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 2000.0 );
+		$decoded = new \ReflectionProperty( Runner::class, 'curl_decodes' );
+		$decoded->setValue( null, true );
+		$response = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 40\r\n\r\nrecipe";
+		Runner::decode_response( $response );
+		Runner::reset_transport();
+		$this->assertStringNotContainsString( 'Content-Encoding:', $response );
+		$this->assertStringNotContainsString( 'Content-Length:', $response );
+		$this->assertStringEndsWith( "\r\n\r\nrecipe", $response );
+	}
+
 	/**
 	 * A selector the matcher cannot read is incomplete, not a missing element.
 	 */
@@ -959,6 +973,7 @@ class UrlCheckRunnerTest extends TestCase {
 				array( 'admin_action_do-translation-upgrade', 0 ),
 				array( 'requests-requests.before_redirect', 0 ),
 				array( 'requests-request.progress', 0 ),
+				array( 'requests-requests.before_request', 0 ),
 				array( 'requests-requests.before_parse', 0 ),
 				array( 'http_api_curl', 0 ),
 			),
