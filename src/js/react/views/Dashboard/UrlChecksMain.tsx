@@ -545,17 +545,6 @@ const UrlChecksMain = () => {
 							value={ newUrl }
 							disabled={ isBusy || atLimit }
 							placeholder="https://"
-							help={
-								atLimit
-									? __(
-											'URL checks are limited to 25.',
-											'updatebee'
-										)
-									: __(
-											'Add the page to check. The same URL is used before and after the update.',
-											'updatebee'
-										)
-							}
 							onChange={ setNewUrl }
 							onKeyDown={ ( event ) => {
 								if ( 'Enter' === event.key ) {
@@ -574,6 +563,14 @@ const UrlChecksMain = () => {
 							{ __( 'Add URL', 'updatebee' ) }
 						</Button>
 					</div>
+					<p className="description">
+						{ atLimit
+							? __( 'URL checks are limited to 25.', 'updatebee' )
+							: __(
+									'Add the page to check. The same URL is used before and after the update.',
+									'updatebee'
+								) }
+					</p>
 				</Card.Header>
 				<Card.Content>
 					<DataViews

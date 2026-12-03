@@ -50,6 +50,10 @@
 		flex: 1 1 280px;
 		margin-bottom: 0;
 	}
+
+	+.description {
+		margin-top: 8px;
+	}
 }
 
 .updatebee-url-check-url-cell.components-base-control {
