@@ -86,7 +86,15 @@ class Selector {
 			}
 		}
 
-		return array_values( $matched );
+		$ordered = array();
+		foreach ( self::element_descendants( $document ) as $element ) {
+			$id = spl_object_id( $element );
+			if ( isset( $matched[ $id ] ) ) {
+				$ordered[] = $matched[ $id ];
+			}
+		}
+
+		return $ordered;
 	}
 
 	/**
@@ -156,6 +164,10 @@ class Selector {
 			}
 
 			++$offset;
+			self::skip_whitespace( $selector, $offset );
+			if ( $offset >= $length ) {
+				return null;
+			}
 		}
 
 		return array() === $groups ? null : $groups;
@@ -223,7 +235,7 @@ class Selector {
 	private static function parse_compound( string $selector, int &$offset ): ?array {
 		$length     = strlen( $selector );
 		$tag        = '*';
-		$id         = null;
+		$ids        = array();
 		$classes    = array();
 		$attributes = array();
 		$saw        = false;
@@ -247,8 +259,8 @@ class Selector {
 				if ( '' === $ident ) {
 					return null;
 				}
-				$id  = $ident;
-				$saw = true;
+				$ids[] = $ident;
+				$saw   = true;
 				continue;
 			}
 
@@ -291,7 +303,7 @@ class Selector {
 
 		return array(
 			'tag'        => $tag,
-			'id'         => $id,
+			'ids'        => $ids,
 			'classes'    => $classes,
 			'attributes' => $attributes,
 		);
@@ -507,15 +519,20 @@ class Selector {
 		}
 
 		foreach ( $steps as $step ) {
-			$next = array();
-			foreach ( $current as $element ) {
-				foreach ( self::candidates( $element, (string) $step['combinator'] ) as $candidate ) {
-					if ( self::compound_matches( $candidate, $step['compound'] ) ) {
-						$next[ spl_object_id( $candidate ) ] = $candidate;
+			$combinator = (string) $step['combinator'];
+			if ( '~' === $combinator ) {
+				$current = self::general_siblings( $current, $step['compound'] );
+			} else {
+				$next = array();
+				foreach ( $current as $element ) {
+					foreach ( self::candidates( $element, $combinator ) as $candidate ) {
+						if ( self::compound_matches( $candidate, $step['compound'] ) ) {
+							$next[ spl_object_id( $candidate ) ] = $candidate;
+						}
 					}
 				}
+				$current = array_values( $next );
 			}
-			$current = array_values( $next );
 			if ( array() === $current ) {
 				break;
 			}
@@ -541,11 +558,48 @@ class Selector {
 			return $sibling instanceof \DOMElement ? array( $sibling ) : array();
 		}
 
-		if ( '~' === $combinator ) {
-			return self::following_element_siblings( $element );
+		return self::element_descendants( $element );
+	}
+
+	/**
+	 * Elements that follow a previous match under the same parent.
+	 *
+	 * Each parent is walked once. An earlier sibling that matched the previous
+	 * step allows the current sibling to be tested.
+	 *
+	 * @param array<int, \DOMElement> $current  Elements matched by the previous step.
+	 * @param array<string, mixed>    $compound Selector for the following sibling.
+	 * @return array<int, \DOMElement>
+	 */
+	private static function general_siblings( array $current, array $compound ): array {
+		$left = array();
+		foreach ( $current as $element ) {
+			$left[ spl_object_id( $element ) ] = true;
 		}
 
-		return self::element_descendants( $element );
+		$parents = array();
+		foreach ( $current as $element ) {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+			$parent = $element->parentNode;
+			if ( $parent instanceof \DOMNode ) {
+				$parents[ spl_object_id( $parent ) ] = $parent;
+			}
+		}
+
+		$next = array();
+		foreach ( $parents as $parent ) {
+			$seen = false;
+			foreach ( self::element_children( $parent ) as $child ) {
+				if ( $seen && self::compound_matches( $child, $compound ) ) {
+					$next[ spl_object_id( $child ) ] = $child;
+				}
+				if ( isset( $left[ spl_object_id( $child ) ] ) ) {
+					$seen = true;
+				}
+			}
+		}
+
+		return array_values( $next );
 	}
 
 	/**
@@ -562,8 +616,14 @@ class Selector {
 			return false;
 		}
 
-		if ( isset( $compound['id'] ) && is_string( $compound['id'] ) && $element->getAttribute( 'id' ) !== $compound['id'] ) {
-			return false;
+		$ids = isset( $compound['ids'] ) && is_array( $compound['ids'] ) ? $compound['ids'] : array();
+		if ( array() !== $ids ) {
+			$element_id = $element->getAttribute( 'id' );
+			foreach ( $ids as $id ) {
+				if ( ! is_string( $id ) || $element_id !== $id ) {
+					return false;
+				}
+			}
 		}
 
 		$classes = isset( $compound['classes'] ) && is_array( $compound['classes'] ) ? $compound['classes'] : array();
@@ -692,22 +752,5 @@ class Selector {
 		}
 
 		return null;
-	}
-
-	/**
-	 * Element siblings that follow this element.
-	 *
-	 * @param \DOMElement $element Element.
-	 * @return array<int, \DOMElement>
-	 */
-	private static function following_element_siblings( \DOMElement $element ): array {
-		$siblings = array();
-		$sibling  = self::next_element_sibling( $element );
-		while ( $sibling instanceof \DOMElement ) {
-			$siblings[] = $sibling;
-			$sibling    = self::next_element_sibling( $sibling );
-		}
-
-		return $siblings;
 	}
 }

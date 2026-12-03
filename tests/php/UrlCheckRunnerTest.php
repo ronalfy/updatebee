@@ -92,7 +92,7 @@ class UrlCheckRunnerTest extends TestCase {
 		Runner::reset_request_state();
 		Logs::end_batch( 'manual' );
 		Logs::end_batch( 'automatic' );
-		unset( $GLOBALS['wpdb'], $GLOBALS['pagenow'] );
+		unset( $GLOBALS['wpdb'], $GLOBALS['pagenow'], $_REQUEST['_wpnonce'], $_REQUEST['_ajax_nonce'], $_REQUEST['plugin'], $_REQUEST['theme'], $_POST['upgrade'] );
 		parent::tearDown();
 	}
 
@@ -103,13 +103,14 @@ class UrlCheckRunnerTest extends TestCase {
 		$method = new \ReflectionMethod( Table_Url_Check_Results::class, 'get_table_schema' );
 		$schema = $method->invoke( null );
 
-		$this->assertSame( '1.0.0', Table_Url_Check_Results::get_table_version() );
+		$this->assertSame( '1.1.0', Table_Url_Check_Results::get_table_version() );
 		$this->assertIsString( $schema );
 		$this->assertStringContainsString( 'wp_updatebee_url_check_results', $schema );
 		$this->assertStringContainsString( 'KEY batch_id (batch_id)', $schema );
 		$this->assertStringContainsString( 'outcome VARCHAR(20) NOT NULL', $schema );
 		$this->assertStringContainsString( 'before_body_hash CHAR(64) NULL', $schema );
-		$this->assertStringContainsString( 'after_extracted_text TEXT NULL', $schema );
+		$this->assertStringContainsString( 'before_extracted_text MEDIUMTEXT NULL', $schema );
+		$this->assertStringContainsString( 'after_extracted_text MEDIUMTEXT NULL', $schema );
 		$this->assertDoesNotMatchRegularExpression( '/\nbody /', $schema );
 	}
 
@@ -130,7 +131,7 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertNull( $row['before_body_hash'] );
 		$this->assertArrayNotHasKey( 'body', $row );
 		$this->assertSame( 'https://example.com/health', $this->calls[0][0] );
-		$this->assertSame( 5, $this->calls[0][1]['timeout'] );
+		$this->assertSame( 5.0, $this->calls[0][1]['timeout'] );
 		$this->assertSame( 3, $this->calls[0][1]['redirection'] );
 		$this->assertSame( Runner::BODY_LIMIT, $this->calls[0][1]['limit_response_size'] );
 		$this->assertSame(
@@ -226,7 +227,7 @@ class UrlCheckRunnerTest extends TestCase {
 				)
 			);
 		}
-		$this->durations = array( 6.0, 6.0, 6.0, 6.0, 6.0, 6.0 );
+		$this->durations = array( 5.0, 5.0, 5.0, 5.0, 5.0, 5.0 );
 		for ( $index = 0; $index < 6; $index++ ) {
 			$this->queue( $this->response( 200, 'ok' ) );
 		}
@@ -239,10 +240,34 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertCount( 4, $rows );
 		$this->assertCount( 6, $this->calls );
 		$this->assertNotContains( 'https://example.com/four', $urls );
-		$this->assertSame( Runner::ERROR_TIMEOUT, $rows[0]['before_error'] );
+		$this->assertSame( 5.0, $this->calls[0][1]['timeout'] );
+		$this->assertSame( 5.0, $this->calls[1][1]['timeout'] );
+		$this->assertSame( 5.0, $this->calls[2][1]['timeout'] );
 		$this->assertSame( Runner::ERROR_BUDGET, $rows[3]['before_error'] );
 		$this->assertSame( Runner::ERROR_BUDGET, $rows[3]['after_error'] );
 		$this->assertSame( 'incomplete', $rows[3]['outcome'] );
+	}
+
+	/**
+	 * A request that leaves less than five seconds passes the smaller timeout.
+	 */
+	public function test_request_timeout_shrinks_with_the_remaining_budget(): void {
+		$this->add_check( array( 'url' => 'https://example.com/one' ) );
+		$this->add_check(
+			array(
+				'id'  => 2,
+				'url' => 'https://example.com/two',
+			)
+		);
+		$this->durations = array( 12.0, 0.0 );
+		$this->queue( $this->response( 200, 'ok' ) );
+		$this->queue( $this->response( 200, 'ok' ) );
+
+		Runner::capture_baseline( self::BATCH_ID );
+
+		$this->assertSame( 5.0, $this->calls[0][1]['timeout'] );
+		$this->assertSame( 3.0, $this->calls[1][1]['timeout'] );
+		$this->assertSame( Runner::ERROR_TIMEOUT, Table_Url_Check_Results::rows_for_batch( self::BATCH_ID )[0]['before_error'] );
 	}
 
 	/**
@@ -442,6 +467,25 @@ class UrlCheckRunnerTest extends TestCase {
 	}
 
 	/**
+	 * A decoded body is not cut off because the compressed Content-Length is larger.
+	 */
+	public function test_encoded_body_ignores_the_compressed_content_length(): void {
+		$this->add_check( array( 'required_phrase' => 'recipe' ) );
+		$headers = array(
+			'Content-Encoding' => 'gzip',
+			'Content-Length'   => '5000',
+		);
+		$this->queue( $this->response( 200, 'recipe', null, $headers ) );
+		$this->queue( $this->response( 200, 'recipe', null, $headers ) );
+
+		$row = $this->run_pair();
+
+		$this->assertSame( 'healthy', $row['outcome'] );
+		$this->assertTrue( $row['before_phrase_present'] );
+		$this->assertNull( $row['before_error'] );
+	}
+
+	/**
 	 * A selector the matcher cannot read is incomplete, not a missing element.
 	 */
 	public function test_unreadable_selector_is_incomplete(): void {
@@ -543,9 +587,118 @@ class UrlCheckRunnerTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The bulk hook reads the current admin page.
 		$GLOBALS['pagenow'] = 'update.php';
 		Runner::capture_bulk_baseline();
+		$this->assertSame( array(), $this->calls );
+		$this->assertNull( Runner::manual_batch_id() );
+
+		$this->allow_update( 'update_plugins', 'bulk-update-plugins' );
+		Runner::capture_bulk_baseline();
 
 		$this->assertCount( 1, $this->calls );
 		$this->assertSame( self::BATCH_ID, Runner::manual_batch_id() );
+	}
+
+	/**
+	 * An unauthorized update request does not fetch, and shutdown does not follow up.
+	 */
+	public function test_unauthorized_manual_request_does_not_fetch(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
+
+		Runner::capture_ajax_plugin_baseline();
+		Runner::capture_manual_follow_up();
+
+		$this->assertSame( array(), $this->calls );
+		$this->assertNull( Runner::manual_batch_id() );
+	}
+
+	/**
+	 * Individual plugin, theme, and core updates capture a baseline once authorized.
+	 */
+	public function test_single_and_core_updates_capture_a_baseline_when_authorized(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		$this->queue( $this->response( 200, 'ok' ) );
+		$this->queue( $this->response( 200, 'ok' ) );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The single-update hook reads the current admin page.
+		$GLOBALS['pagenow'] = 'update.php';
+		$_REQUEST['plugin'] = 'hello.php';
+		$this->allow_update( 'update_plugins', 'upgrade-plugin_hello.php' );
+		Runner::capture_single_plugin_baseline();
+		$this->assertCount( 1, $this->calls );
+
+		Runner::reset_request_state();
+		$this->calls       = array();
+		$_REQUEST['theme'] = 'twentytwentyfour';
+		$this->allow_update( 'update_themes', 'upgrade-theme_twentytwentyfour' );
+		Runner::capture_single_theme_baseline();
+		$this->assertCount( 1, $this->calls );
+
+		Runner::reset_request_state();
+		$this->calls = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The core hook reads the current admin page.
+		$GLOBALS['pagenow'] = 'update-core.php';
+		Runner::capture_core_baseline();
+		$this->assertSame( array(), $this->calls );
+
+		$_POST['upgrade'] = 'Update';
+		$this->allow_update( 'update_core', 'upgrade-core' );
+		Runner::capture_core_baseline();
+		$this->assertCount( 1, $this->calls );
+		$this->assertSame( self::BATCH_ID, Runner::manual_batch_id() );
+	}
+
+	/**
+	 * A failed follow-up write is retried with the same fetch, then recorded as a save error.
+	 */
+	public function test_failed_follow_up_write_is_retried_without_another_fetch(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'before' ) );
+		$this->queue( $this->response( 200, 'after' ) );
+		$this->wpdb->fail_updates = 1;
+
+		$row = $this->run_pair();
+
+		$this->assertCount( 2, $this->calls );
+		$this->assertSame( 'healthy', $row['outcome'] );
+		$this->assertSame( 200, $row['after_status'] );
+
+		Runner::reset_request_state();
+		$this->wpdb->rows         = array();
+		$this->wpdb->fail_updates = 2;
+		$this->calls              = array();
+		$this->queue( $this->response( 200, 'before' ) );
+		$this->queue( $this->response( 200, 'after' ) );
+
+		$failed = $this->run_pair();
+
+		$this->assertCount( 2, $this->calls );
+		$this->assertSame( 'incomplete', $failed['outcome'] );
+		$this->assertSame( Runner::ERROR_SAVE, $failed['after_error'] );
+	}
+
+	/**
+	 * Following up one batch does not fetch or change another unfinished batch.
+	 */
+	public function test_follow_up_does_not_touch_another_batch(): void {
+		$other = '22222222-2222-4222-8222-222222222222';
+		$this->add_check( array( 'url' => 'https://example.com/a' ) );
+		$this->queue( $this->response( 200, 'ok' ) );
+		Runner::capture_baseline( self::BATCH_ID );
+		$this->wpdb->rows[] = array(
+			'id'               => 99,
+			'batch_id'         => $other,
+			'url'              => 'https://example.com/b',
+			'after_checked_at' => null,
+		);
+		$this->queue( $this->response( 200, 'ok' ) );
+
+		Runner::capture_follow_up( self::BATCH_ID );
+
+		$urls = array_column( $this->calls, 0 );
+		$this->assertSame( array( 'https://example.com/a', 'https://example.com/a' ), $urls );
+		$this->assertNull( $this->wpdb->rows[1]['after_checked_at'] );
+		$this->assertArrayNotHasKey( 'outcome', $this->wpdb->rows[1] );
 	}
 
 	/**
@@ -569,6 +722,11 @@ class UrlCheckRunnerTest extends TestCase {
 				array( 'wp_ajax_update-theme', 0 ),
 				array( 'admin_action_update-selected', 0 ),
 				array( 'admin_action_update-selected-themes', 0 ),
+				array( 'admin_action_upgrade-plugin', 0 ),
+				array( 'admin_action_upgrade-theme', 0 ),
+				array( 'admin_action_do-core-upgrade', 0 ),
+				array( 'admin_action_do-core-reinstall', 0 ),
+				array( 'requests-requests.before_redirect', 0 ),
 			),
 			$added
 		);
@@ -589,6 +747,56 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertTrue( Selector::matches( $html, '.missing, .other' ) );
 		$this->assertSame( 'Soup', Selector::text( $html, '.name' ) );
 		$this->assertNull( Selector::matches( $html, ':not(.recipe)' ) );
+		$this->assertSame( "Soup\nLink", Selector::text( $html, 'a, span' ) );
+		$this->assertSame( 'Link', Selector::text( $html, 'p ~ a' ) );
+		$this->assertFalse( Selector::matches( $html, 'a ~ p' ) );
+		$this->assertNull( Selector::matches( $html, '.recipe,' ) );
+		$this->assertTrue( Selector::matches( $html, '.recipe, .other' ) );
+		$this->assertTrue( Selector::matches( '<div id="foo">x</div>', '#foo#foo' ) );
+		$this->assertFalse( Selector::matches( '<div id="b">x</div>', '#a#b' ) );
+	}
+
+	/**
+	 * A redirect hop receives only the time left in the current request.
+	 */
+	public function test_redirect_hop_keeps_the_request_deadline(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 1005.0 );
+		Runner::set_clock(
+			static function () {
+				return 1002.0;
+			}
+		);
+		$options  = array( 'timeout' => 5.0 );
+		$location = 'https://example.com/next';
+		$headers  = array();
+		$data     = array();
+		Runner::limit_redirect_hop( $location, $headers, $data, $options );
+		$this->assertSame( 3.0, $options['timeout'] );
+
+		$deadline->setValue( null, 1000.0 );
+		$this->expectException( \RuntimeException::class );
+		Runner::limit_redirect_hop( $location, $headers, $data, $options );
+	}
+
+	/**
+	 * Allow one capability and nonce action for a manual baseline hook.
+	 *
+	 * @param string $capability   Capability the request must have.
+	 * @param string $nonce_action Nonce action bound to the request.
+	 */
+	private function allow_update( string $capability, string $nonce_action ): void {
+		$_REQUEST['_wpnonce'] = 'test-nonce';
+		MonkeyFunctions\when( 'current_user_can' )->alias(
+			static function ( $cap ) use ( $capability ) {
+				return $cap === $capability;
+			}
+		);
+		MonkeyFunctions\when( 'wp_verify_nonce' )->alias(
+			static function ( $nonce, $action ) use ( $nonce_action ) {
+				return 'test-nonce' === $nonce && $action === $nonce_action ? 1 : false;
+			}
+		);
 	}
 
 	/**
@@ -781,6 +989,13 @@ class UrlCheckRunnerTest extends TestCase {
 			public $insert_id = 0;
 
 			/**
+			 * How many upcoming updates should fail before a write succeeds.
+			 *
+			 * @var int
+			 */
+			public $fail_updates = 0;
+
+			/**
 			 * URL check rows.
 			 *
 			 * @var array<int, array<string, mixed>>
@@ -831,7 +1046,19 @@ class UrlCheckRunnerTest extends TestCase {
 				}
 
 				if ( str_contains( $query, 'url_check_results' ) ) {
-					return $this->rows;
+					if ( 1 !== preg_match( "/`batch_id` = '([^']+)'/", $query, $matches ) ) {
+						return array();
+					}
+
+					$batch = $matches[1];
+					return array_values(
+						array_filter(
+							$this->rows,
+							static function ( $row ) use ( $batch ) {
+								return is_array( $row ) && isset( $row['batch_id'] ) && (string) $row['batch_id'] === $batch;
+							}
+						)
+					);
 				}
 
 				if ( str_contains( $query, 'url_checks' ) ) {
@@ -871,6 +1098,11 @@ class UrlCheckRunnerTest extends TestCase {
 			 */
 			public function update( $table, $data, $where, $format = null, $where_format = null ) {
 				unset( $table, $format, $where_format );
+
+				if ( $this->fail_updates > 0 ) {
+					--$this->fail_updates;
+					return false;
+				}
 
 				$id = isset( $where['id'] ) ? (int) $where['id'] : 0;
 				foreach ( $this->rows as $index => $row ) {

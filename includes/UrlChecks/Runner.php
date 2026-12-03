@@ -81,11 +81,23 @@ class Runner {
 	public const ERROR_EMPTY = 'empty response';
 
 	/**
+	 * The follow-up was fetched, and the result row could not be updated.
+	 */
+	public const ERROR_SAVE = 'result was not saved';
+
+	/**
 	 * UUID captured for the manual request, before logging opens the batch.
 	 *
 	 * @var string|null
 	 */
 	private static $manual_batch_id = null;
+
+	/**
+	 * Clock time at which the current request, including its redirects, must stop.
+	 *
+	 * @var float|null
+	 */
+	private static $request_deadline = null;
 
 	/**
 	 * Batch ids whose baseline pass already ran.
@@ -115,10 +127,15 @@ class Runner {
 	 * nested wp_maybe_auto_update does not register a second fetch.
 	 */
 	public function run(): void {
-		add_action( 'wp_ajax_update-plugin', array( self::class, 'capture_manual_baseline' ), 0 );
-		add_action( 'wp_ajax_update-theme', array( self::class, 'capture_manual_baseline' ), 0 );
+		add_action( 'wp_ajax_update-plugin', array( self::class, 'capture_ajax_plugin_baseline' ), 0 );
+		add_action( 'wp_ajax_update-theme', array( self::class, 'capture_ajax_theme_baseline' ), 0 );
 		add_action( 'admin_action_update-selected', array( self::class, 'capture_bulk_baseline' ), 0 );
-		add_action( 'admin_action_update-selected-themes', array( self::class, 'capture_bulk_baseline' ), 0 );
+		add_action( 'admin_action_update-selected-themes', array( self::class, 'capture_bulk_theme_baseline' ), 0 );
+		add_action( 'admin_action_upgrade-plugin', array( self::class, 'capture_single_plugin_baseline' ), 0 );
+		add_action( 'admin_action_upgrade-theme', array( self::class, 'capture_single_theme_baseline' ), 0 );
+		add_action( 'admin_action_do-core-upgrade', array( self::class, 'capture_core_baseline' ), 0 );
+		add_action( 'admin_action_do-core-reinstall', array( self::class, 'capture_core_baseline' ), 0 );
+		add_action( 'requests-requests.before_redirect', array( self::class, 'limit_redirect_hop' ), 0, 4 );
 	}
 
 	/**
@@ -136,10 +153,11 @@ class Runner {
 	 * Request state is static because the follow-up runs later in the same request.
 	 */
 	public static function reset_request_state(): void {
-		self::$manual_batch_id = null;
-		self::$baselined       = array();
-		self::$followed_up     = array();
-		self::$clock           = null;
+		self::$manual_batch_id  = null;
+		self::$baselined        = array();
+		self::$followed_up      = array();
+		self::$clock            = null;
+		self::$request_deadline = null;
 	}
 
 	/**
@@ -195,14 +213,115 @@ class Runner {
 				continue;
 			}
 
-			$after = self::fetch_one( $row, $elapsed );
-			Table_Url_Check_Results::save_follow_up(
-				(int) $row['id'],
-				$after,
-				self::pair_outcome( self::side_from_row( $row, 'before' ), $after, $row ),
-				self::final_urls_differ( self::side_from_row( $row, 'before' ), $after )
-			);
+			$before  = self::side_from_row( $row, 'before' );
+			$after   = self::fetch_one( $row, $elapsed );
+			$outcome = self::pair_outcome( $before, $after, $row );
+			$changed = self::final_urls_differ( $before, $after );
+			self::store_follow_up( (int) $row['id'], $after, $outcome, $changed );
 		}
+	}
+
+	/**
+	 * Persist one follow-up. A failed write is tried once more with the same snapshot.
+	 *
+	 * The retry does not fetch again. When both writes fail, the row records a save
+	 * error instead of keeping a silent baseline.
+	 *
+	 * @param int                  $id      Result row id.
+	 * @param array<string, mixed> $after   Follow-up fetch.
+	 * @param string               $outcome Pair outcome.
+	 * @param bool                 $changed Whether the final URL changed.
+	 */
+	private static function store_follow_up( int $id, array $after, string $outcome, bool $changed ): void {
+		$saved = false;
+		for ( $attempt = 0; $attempt < 2 && ! $saved; $attempt++ ) {
+			$saved = Table_Url_Check_Results::save_follow_up( $id, $after, $outcome, $changed );
+		}
+
+		if ( ! $saved ) {
+			Table_Url_Check_Results::save_follow_up( $id, self::failed( self::ERROR_SAVE ), 'incomplete', false );
+		}
+	}
+
+	/**
+	 * Baseline for an authorized single-plugin AJAX update.
+	 */
+	public static function capture_ajax_plugin_baseline(): void {
+		if ( ! self::request_is_authorized( 'update_plugins', 'updates' ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for an authorized single-theme AJAX update.
+	 */
+	public static function capture_ajax_theme_baseline(): void {
+		if ( ! self::request_is_authorized( 'update_themes', 'updates' ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for an authorized plugin update from update.php.
+	 */
+	public static function capture_single_plugin_baseline(): void {
+		if ( 'update.php' !== self::current_page() ) {
+			return;
+		}
+
+		$plugin = self::request_text( 'plugin' );
+		if ( '' === $plugin || ! self::request_is_authorized( 'update_plugins', 'upgrade-plugin_' . $plugin ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for an authorized theme update from update.php.
+	 */
+	public static function capture_single_theme_baseline(): void {
+		if ( 'update.php' !== self::current_page() ) {
+			return;
+		}
+
+		$theme = self::request_text( 'theme' );
+		if ( '' === $theme ) {
+			return;
+		}
+
+		$theme = urldecode( $theme );
+		if ( ! self::request_is_authorized( 'update_themes', 'upgrade-theme_' . $theme ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for an authorized manual core upgrade or reinstall.
+	 *
+	 * Dismissing a core offer posts to the same action and does not update files.
+	 */
+	public static function capture_core_baseline(): void {
+		if ( 'update-core.php' !== self::current_page() ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The nonce is checked in request_is_authorized() before any fetch.
+		if ( ! isset( $_POST['upgrade'] ) ) {
+			return;
+		}
+
+		if ( ! self::request_is_authorized( 'update_core', 'upgrade-core' ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
 	}
 
 	/**
@@ -232,8 +351,26 @@ class Runner {
 	 * The plugins screen uses the same action name to render an iframe. That request is not the update.
 	 */
 	public static function capture_bulk_baseline(): void {
-		$page = isset( $GLOBALS['pagenow'] ) ? (string) $GLOBALS['pagenow'] : '';
-		if ( 'update.php' !== $page ) {
+		if ( 'update.php' !== self::current_page() ) {
+			return;
+		}
+
+		if ( ! self::request_is_authorized( 'update_plugins', 'bulk-update-plugins' ) ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Baseline for a bulk theme update on update.php, before the upgrader is constructed.
+	 */
+	public static function capture_bulk_theme_baseline(): void {
+		if ( 'update.php' !== self::current_page() ) {
+			return;
+		}
+
+		if ( ! self::request_is_authorized( 'update_themes', 'bulk-update-themes' ) ) {
 			return;
 		}
 
@@ -253,16 +390,106 @@ class Runner {
 	}
 
 	/**
+	 * Admin screen that is handling the current request.
+	 *
+	 * @return string
+	 */
+	private static function current_page(): string {
+		return isset( $GLOBALS['pagenow'] ) ? (string) $GLOBALS['pagenow'] : '';
+	}
+
+	/**
+	 * Whether this request may run an update of the given kind.
+	 *
+	 * The check does not die. Core still sends its own failure response.
+	 *
+	 * @param string $capability   Capability required for the update.
+	 * @param string $nonce_action Action name bound to the nonce.
+	 * @return bool
+	 */
+	private static function request_is_authorized( string $capability, string $nonce_action ): bool {
+		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( $capability ) ) {
+			return false;
+		}
+
+		$nonce = self::request_text( '_wpnonce' );
+		if ( '' === $nonce ) {
+			$nonce = self::request_text( '_ajax_nonce' );
+		}
+
+		if ( '' === $nonce || ! function_exists( 'wp_verify_nonce' ) ) {
+			return false;
+		}
+
+		return false !== wp_verify_nonce( $nonce, $nonce_action );
+	}
+
+	/**
+	 * One request value used to identify an update or its nonce.
+	 *
+	 * @param string $key Request key.
+	 * @return string
+	 */
+	private static function request_text( string $key ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- The caller verifies the nonce. Nonce values are compared, not escaped.
+		if ( ! isset( $_REQUEST[ $key ] ) || ! is_string( $_REQUEST[ $key ] ) ) {
+			return '';
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Same request value as above.
+		$value = function_exists( 'wp_unslash' ) ? wp_unslash( $_REQUEST[ $key ] ) : $_REQUEST[ $key ];
+
+		return is_string( $value ) ? trim( $value ) : '';
+	}
+
+	/**
+	 * Keep a redirect hop inside the current request's deadline.
+	 *
+	 * WordPress starts each redirect with the original timeout. This replaces
+	 * that timeout with the time still left. An expired deadline stops the chain.
+	 *
+	 * @param mixed $location Redirect target. Unused.
+	 * @param mixed $headers  Redirect headers. Unused.
+	 * @param mixed $data     Redirect body. Unused.
+	 * @param mixed $options  Request options for the next hop, passed by reference.
+	 * @throws \WpOrg\Requests\Exception When the request deadline has passed.
+	 * @throws \RuntimeException When the request deadline has passed and the Requests exception is unavailable.
+	 */
+	public static function limit_redirect_hop( $location, $headers, $data, &$options ): void {
+		unset( $location, $headers, $data );
+
+		if ( ! is_array( $options ) || ! is_float( self::$request_deadline ) ) {
+			return;
+		}
+
+		$remaining = self::$request_deadline - self::now();
+		if ( $remaining <= 0 ) {
+			if ( class_exists( \WpOrg\Requests\Exception::class ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception message is a fixed error code, not output.
+				throw new \WpOrg\Requests\Exception( self::ERROR_TIMEOUT, 'timeout' );
+			}
+
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception message is a fixed error code, not output.
+			throw new \RuntimeException( self::ERROR_TIMEOUT );
+		}
+
+		$current            = isset( $options['timeout'] ) && is_numeric( $options['timeout'] ) ? (float) $options['timeout'] : (float) self::REQUEST_TIMEOUT;
+		$options['timeout'] = min( $current, $remaining );
+	}
+
+	/**
 	 * Arguments for one public fetch.
 	 *
 	 * The URL is requested unchanged. A cache-busting query argument would
-	 * change the final URL the check is supposed to record.
+	 * change the final URL the check is supposed to record. The timeout is the
+	 * time this call may use, already limited by the pass budget.
 	 *
+	 * @param float $timeout Seconds allowed for this call and its redirects.
 	 * @return array<string, mixed>
 	 */
-	private static function request_args(): array {
+	private static function request_args( float $timeout ): array {
 		return array(
-			'timeout'             => self::REQUEST_TIMEOUT,
+			'timeout'             => $timeout,
 			'redirection'         => self::MAX_REDIRECTS,
 			'limit_response_size' => self::BODY_LIMIT,
 			'headers'             => array(
@@ -280,22 +507,27 @@ class Runner {
 	 * @return array<string, mixed>
 	 */
 	private static function fetch_one( array $config, float &$elapsed ): array {
-		if ( $elapsed >= self::PASS_BUDGET_SECONDS ) {
+		$remaining = self::PASS_BUDGET_SECONDS - $elapsed;
+		if ( $remaining <= 0 ) {
 			return self::failed( self::ERROR_BUDGET );
 		}
 
-		$url     = isset( $config['url'] ) ? (string) $config['url'] : '';
-		$started = self::now();
+		$timeout                = min( (float) self::REQUEST_TIMEOUT, $remaining );
+		$url                    = isset( $config['url'] ) ? (string) $config['url'] : '';
+		$started                = self::now();
+		self::$request_deadline = $started + $timeout;
 		try {
-			$response = wp_safe_remote_get( $url, self::request_args() );
+			$response = wp_safe_remote_get( $url, self::request_args( $timeout ) );
 		} catch ( \Throwable $thrown ) {
 			$elapsed += max( 0.0, self::now() - $started );
 			return self::failed( self::plain_error( $thrown->getMessage() ) );
+		} finally {
+			self::$request_deadline = null;
 		}
 
 		$duration = max( 0.0, self::now() - $started );
 		$elapsed += $duration;
-		if ( $duration > self::REQUEST_TIMEOUT ) {
+		if ( $duration > $timeout ) {
 			return self::failed( self::ERROR_TIMEOUT, self::response_bits( $response, $url ) );
 		}
 
@@ -707,22 +939,45 @@ class Runner {
 	/**
 	 * Whether the transport stopped before the full body arrived.
 	 *
-	 * A body that reaches the one mebibyte cap without a matching content length
-	 * is cut off. A declared length larger than the bytes we received is cut off too.
+	 * Content-Length is compared with the body only when it counts the same
+	 * bytes. A compressed response keeps the encoded length in that header
+	 * after the body has been decoded, so the length is ignored and the
+	 * one mebibyte cap remains the cutoff.
 	 *
 	 * @param string               $body     Response body.
 	 * @param array<string, mixed> $response Transport response.
 	 * @return bool
 	 */
 	private static function body_was_truncated( string $body, array $response ): bool {
-		$length   = strlen( $body );
+		$length = strlen( $body );
+		if ( ! self::content_length_counts_body( $response ) ) {
+			return $length >= self::BODY_LIMIT;
+		}
+
 		$declared = self::header_value( $response, 'content-length' );
 		$expected = ( '' !== $declared && ctype_digit( $declared ) ) ? (int) $declared : null;
 		if ( null !== $expected && $expected > $length ) {
 			return true;
 		}
 
-		return $length >= self::BODY_LIMIT && null === $expected;
+		if ( null !== $expected && $expected === $length ) {
+			return false;
+		}
+
+		return $length >= self::BODY_LIMIT;
+	}
+
+	/**
+	 * Whether Content-Length describes the body that was measured.
+	 *
+	 * @param array<string, mixed> $response Transport response.
+	 * @return bool
+	 */
+	private static function content_length_counts_body( array $response ): bool {
+		$encoding = strtolower( self::header_value( $response, 'content-encoding' ) );
+		$encoding = trim( $encoding );
+
+		return '' === $encoding || 'identity' === $encoding || 'none' === $encoding;
 	}
 
 	/**

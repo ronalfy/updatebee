@@ -41,7 +41,7 @@ class Table_Url_Check_Results extends Tables {
 	 *
 	 * @var string
 	 */
-	protected static $table_version = '1.0.0';
+	protected static $table_version = '1.1.0';
 
 	/**
 	 * Outcomes a finished pair can store.
@@ -186,7 +186,7 @@ class Table_Url_Check_Results extends Tables {
 		),
 		'before_extracted_text'   => array(
 			'name'           => 'before_extracted_text',
-			'schema'         => 'TEXT NULL',
+			'schema'         => 'MEDIUMTEXT NULL',
 			'sanitize'       => 'sanitize_textarea_field',
 			'validate'       => 'is_string',
 			'prepare_symbol' => '%s',
@@ -250,7 +250,7 @@ class Table_Url_Check_Results extends Tables {
 		),
 		'after_extracted_text'    => array(
 			'name'           => 'after_extracted_text',
-			'schema'         => 'TEXT NULL',
+			'schema'         => 'MEDIUMTEXT NULL',
 			'sanitize'       => 'sanitize_textarea_field',
 			'validate'       => 'is_string',
 			'prepare_symbol' => '%s',
