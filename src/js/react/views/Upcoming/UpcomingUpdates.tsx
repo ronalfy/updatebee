@@ -492,7 +492,9 @@ const normalizeUrlChecks = ( value: unknown ): UpcomingUrlCheck[] => {
 		}
 
 		if (
-			! URL_CHECK_OUTCOMES.includes( row.outcome as UpcomingUrlCheckOutcome )
+			! URL_CHECK_OUTCOMES.includes(
+				row.outcome as UpcomingUrlCheckOutcome
+			)
 		) {
 			return [];
 		}
@@ -504,7 +506,8 @@ const normalizeUrlChecks = ( value: unknown ): UpcomingUrlCheck[] => {
 				outcome: row.outcome as UpcomingUrlCheckOutcome,
 				before_status: normalizeUrlStatus( row.before_status ),
 				after_status: normalizeUrlStatus( row.after_status ),
-				final_url: 'string' === typeof row.final_url ? row.final_url : '',
+				final_url:
+					'string' === typeof row.final_url ? row.final_url : '',
 				phrase: normalizeUrlPresence( row.phrase ),
 				selector: normalizeUrlPresence( row.selector ),
 				final_url_changed: true === row.final_url_changed,
@@ -1286,7 +1289,8 @@ const UpcomingUpdates = () => {
 													_n(
 														'%d page check passed',
 														'%d page checks passed',
-														lastRun.url_checks.length,
+														lastRun.url_checks
+															.length,
 														'updatebee'
 													),
 													lastRun.url_checks.length

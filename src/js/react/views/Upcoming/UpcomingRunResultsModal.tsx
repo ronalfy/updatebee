@@ -17,11 +17,7 @@ export type UpcomingRunResultItem = {
 };
 
 export type UpcomingUrlCheckOutcome =
-	| 'healthy'
-	| 'already_failing'
-	| 'recovered'
-	| 'regressed'
-	| 'incomplete';
+	'healthy' | 'already_failing' | 'recovered' | 'regressed' | 'incomplete';
 
 export type UpcomingUrlCheckPresence = 'present' | 'absent' | 'unconfirmed';
 
@@ -247,7 +243,9 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 					<table className="updatebee-upcoming-results-table">
 						<thead>
 							<tr>
-								<th scope="col">{ __( 'Page', 'updatebee' ) }</th>
+								<th scope="col">
+									{ __( 'Page', 'updatebee' ) }
+								</th>
 								<th scope="col">
 									{ __( 'Status', 'updatebee' ) }
 								</th>
@@ -275,7 +273,8 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 												check.after_status
 											) }` }
 											{ '' !== check.final_url &&
-												check.final_url !== check.url && (
+												check.final_url !==
+													check.url && (
 													<span className="updatebee-upcoming-url-meta">
 														{ check.final_url }
 													</span>
