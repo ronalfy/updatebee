@@ -19,6 +19,7 @@ use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
 /**
  * Class Logs
@@ -361,8 +362,16 @@ class Logs {
 	public static function begin_automatic_batch(): void {
 		$already_open = is_string( self::$batch_id ) && '' !== self::$batch_id && 'automatic' === self::$batch_owner;
 		self::begin_batch( 'automatic' );
-		if ( ! $already_open ) {
-			self::$automatic_action_owns_batch = true;
+		if ( $already_open ) {
+			return;
+		}
+
+		// This action opened the batch, so the baseline runs before core enters maintenance.
+		// A forced run has already opened the batch and fetches on its own path.
+		self::$automatic_action_owns_batch = true;
+		$batch_id                          = self::current_batch_id();
+		if ( is_string( $batch_id ) ) {
+			Url_Check_Runner::capture_baseline( $batch_id );
 		}
 	}
 
@@ -374,7 +383,10 @@ class Logs {
 			return;
 		}
 
-		$run_id                            = is_string( self::$batch_id ) ? self::$batch_id : '';
+		$run_id = is_string( self::$batch_id ) ? self::$batch_id : '';
+		// Follow-up while the UUID is still open. Maintenance mode is already off:
+		// core's updater returned at priority 10, and this callback is priority 11.
+		Url_Check_Runner::capture_follow_up( $run_id );
 		self::$automatic_action_owns_batch = false;
 		self::end_batch( 'automatic' );
 		self::store_finished_automatic_run( $run_id );
@@ -793,6 +805,13 @@ class Logs {
 	public function perform_shutdown_task(): void {
 		$this->maybe_flush_log_messages();
 
+		// The manual baseline stored its UUID before maintenance mode. Fetch the
+		// follow-up with that id before this batch closes. An automatic run already
+		// fetched on the action that owns it, and the completion action is not a fetch.
+		if ( ! $this->is_auto_update ) {
+			Url_Check_Runner::capture_manual_follow_up();
+		}
+
 		// Rows flushed above were opened with the upgrader. Close that run after they are stored.
 		self::end_batch( 'manual' );
 
@@ -859,8 +878,9 @@ class Logs {
 		}
 
 		// One UUID for every package in this manual upgrader run. An open automatic batch is left alone.
+		// The manual baseline, when this request took one, already chose this UUID.
 		if ( ! $this->is_auto_update && isset( $options['hook_extra']['action'] ) && 'update' === $options['hook_extra']['action'] ) {
-			self::begin_batch( 'manual' );
+			self::begin_batch( 'manual', Url_Check_Runner::manual_batch_id() );
 		}
 
 		if ( isset( $options['hook_extra']['plugin'] ) ) {
@@ -988,7 +1008,7 @@ class Logs {
 		}
 
 		if ( ! $this->is_auto_update ) {
-			self::begin_batch( 'manual' );
+			self::begin_batch( 'manual', Url_Check_Runner::manual_batch_id() );
 		}
 
 		global $wp_version;
