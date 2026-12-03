@@ -655,7 +655,7 @@ class Runner {
 	}
 
 	/**
-	 * Decode gzip before Requests can expand it without a size limit.
+	 * Decode supported encodings before Requests can expand them without a size limit.
 	 *
 	 * @param mixed $response Raw HTTP response.
 	 */
@@ -673,7 +673,7 @@ class Runner {
 			$response = rtrim( (string) $headers, "\r\n" ) . "\r\n\r\n" . $parts[1];
 			return;
 		}
-		if ( 'gzip' !== $encoding || ! function_exists( 'gzdecode' ) ) {
+		if ( ! in_array( $encoding, array( 'gzip', 'deflate' ), true ) ) {
 			self::stop_request( self::ERROR_TRUNCATED );
 		}
 		$body = $parts[1];
@@ -683,7 +683,14 @@ class Runner {
 		if ( preg_match( '/^content-length:\s*(\d+)\s*$/im', $parts[0], $length ) && strlen( $body ) !== (int) $length[1] ) {
 			self::stop_request( self::ERROR_TRUNCATED );
 		}
-		$decoded = @gzdecode( $body, self::BODY_LIMIT + 1 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized compressed data is handled below.
+		if ( 'gzip' === $encoding ) {
+			$decoded = function_exists( 'gzdecode' ) ? @gzdecode( $body, self::BODY_LIMIT + 1 ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+		} else {
+			$decoded = function_exists( 'gzuncompress' ) ? @gzuncompress( $body, self::BODY_LIMIT + 1 ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+			if ( false === $decoded && function_exists( 'gzinflate' ) ) {
+				$decoded = @gzinflate( $body, self::BODY_LIMIT + 1 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Invalid or oversized data is handled below.
+			}
+		}
 		if ( false === $decoded || strlen( $decoded ) > self::BODY_LIMIT ) {
 			self::stop_request( self::ERROR_TRUNCATED );
 		}

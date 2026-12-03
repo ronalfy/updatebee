@@ -508,6 +508,27 @@ class UrlCheckRunnerTest extends TestCase {
 		Runner::decode_response( $response );
 	}
 
+	/** Deflate responses are decoded whether wrapped in zlib or sent raw. */
+	public function test_deflate_response_is_decoded(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 2000.0 );
+		foreach ( array( gzcompress( 'recipe' ), gzdeflate( 'recipe' ) ) as $body ) {
+			$response = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: " . strlen( $body ) . "\r\n\r\n" . $body;
+			Runner::decode_response( $response );
+			$this->assertStringEndsWith( "\r\n\r\nrecipe", $response );
+		}
+	}
+
+	/** Oversized deflate responses remain incomplete. */
+	public function test_deflate_expansion_above_cap_is_rejected(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 2000.0 );
+		$body     = gzcompress( str_repeat( 'a', Runner::BODY_LIMIT + 1 ) );
+		$response = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: " . strlen( $body ) . "\r\n\r\n" . $body;
+		$this->expectException( \RuntimeException::class );
+		Runner::decode_response( $response );
+	}
+
 	/**
 	 * A selector the matcher cannot read is incomplete, not a missing element.
 	 */
