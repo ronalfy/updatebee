@@ -229,6 +229,27 @@ class TableUrlChecksTest extends TestCase {
 	}
 
 	/**
+	 * The drawer can replace the URL on the same row.
+	 */
+	public function test_update_settings_can_change_the_url(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'url' => 'https://example.com/recipes',
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( 'https://example.com/recipes', $saved['url'] );
+		$this->assertIsArray( $wpdb->updated );
+		$this->assertSame( 'https://example.com/recipes', $wpdb->updated['url'] );
+	}
+
+	/**
 	 * Reads cast stored flags and leave a null status null.
 	 */
 	public function test_get_checks_normalizes_stored_rows(): void {

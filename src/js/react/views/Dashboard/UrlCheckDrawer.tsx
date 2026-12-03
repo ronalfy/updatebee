@@ -15,6 +15,7 @@ type UrlCheckDrawerProps = {
 };
 
 const draftFromItem = ( item: UrlCheckRow ): UrlCheckDraft => ( {
+	url: item.url,
 	label: item.label,
 	enabled: item.enabled,
 	requiredPhrase: item.requiredPhrase,
@@ -25,7 +26,7 @@ const draftFromItem = ( item: UrlCheckRow ): UrlCheckDraft => ( {
 } );
 
 /**
- * Edit the optional columns for one URL. The URL itself stays on the row.
+ * Edit one URL check. The table opens this drawer from the URL or the gear.
  *
  * @param props Open row, busy state, and save callback.
  */
@@ -68,14 +69,25 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 				<Drawer.Content>
 					<Drawer.Description>
 						{ __(
-							'Optional checks for this URL. Leave a field empty to skip it. An empty status accepts any final 2xx response.',
+							'Change the URL or the optional checks. Leave an optional field empty to skip it. An empty status accepts any final 2xx response.',
 							'updatebee'
 						) }
 					</Drawer.Description>
 					{ draft && (
 						<div className="updatebee-url-check-drawer-fields">
 							<TextControl
-								label={ __( 'Label', 'updatebee' ) }
+								label={ __( 'URL', 'updatebee' ) }
+								type="url"
+								value={ draft.url }
+								disabled={ isSaving }
+								onChange={ ( url ) =>
+									setDraft( ( current ) =>
+										current ? { ...current, url } : current
+									)
+								}
+							/>
+							<TextControl
+								label={ __( 'Label (optional)', 'updatebee' ) }
 								value={ draft.label }
 								disabled={ isSaving }
 								onChange={ ( label ) =>
@@ -99,7 +111,10 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 								}
 							/>
 							<TextControl
-								label={ __( 'Required phrase', 'updatebee' ) }
+								label={ __(
+									'Required phrase (optional)',
+									'updatebee'
+								) }
 								value={ draft.requiredPhrase }
 								disabled={ isSaving }
 								help={ __(
@@ -115,7 +130,10 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 								}
 							/>
 							<TextControl
-								label={ __( 'CSS selector', 'updatebee' ) }
+								label={ __(
+									'CSS selector (optional)',
+									'updatebee'
+								) }
 								value={ draft.cssSelector }
 								disabled={ isSaving }
 								help={ __(
@@ -131,7 +149,10 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 								}
 							/>
 							<TextControl
-								label={ __( 'Status override', 'updatebee' ) }
+								label={ __(
+									'Status override (optional)',
+									'updatebee'
+								) }
 								value={ draft.statusCode }
 								disabled={ isSaving }
 								inputMode="numeric"
@@ -148,7 +169,10 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 								}
 							/>
 							<ToggleControl
-								label={ __( 'Exact body', 'updatebee' ) }
+								label={ __(
+									'Exact body (optional)',
+									'updatebee'
+								) }
 								help={ __(
 									'Require the response body to match the baseline. Leave off for pages that include a nonce or other changing text.',
 									'updatebee'
@@ -165,7 +189,7 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 							/>
 							<ToggleControl
 								label={ __(
-									'Exact selected text',
+									'Exact selected text (optional)',
 									'updatebee'
 								) }
 								help={ __(
@@ -191,7 +215,12 @@ const UrlCheckDrawer = ( props: UrlCheckDrawerProps ) => {
 					</Drawer.Action>
 					<Button
 						variant="solid"
-						disabled={ isSaving || ! item || ! draft }
+						disabled={
+							isSaving ||
+							! item ||
+							! draft ||
+							'' === draft.url.trim()
+						}
 						loading={ isSaving }
 						loadingAnnouncement={ __(
 							'Saving URL check…',

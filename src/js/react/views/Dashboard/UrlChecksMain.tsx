@@ -20,7 +20,6 @@ import usePersistedDataView from '../../hooks/usePersistedDataView';
 import type { SnackbarState, SnackbarType } from '../Tools/ToolsFooter';
 import UrlCheckDrawer from './UrlCheckDrawer';
 import UrlCheckNoticeCards from './UrlCheckNotices';
-import UrlCheckUrlCell from './UrlCheckUrlCell';
 import UrlChecksFooter from './UrlChecksFooter';
 import { getUrlCheckActions } from './url-check-actions';
 import {
@@ -245,47 +244,13 @@ const UrlChecksMain = () => {
 		urlCheckFieldIds
 	);
 
-	const saveUrl = useCallback(
-		( item: UrlCheckRow, url: string ) => {
-			setIsBusy( true );
-			sendCommand< UrlChecksListPayload >(
-				'updatebee_update_url_check_url',
-				{
-					nonce: item.updateUrlNonce,
-					id: item.id,
-					url,
-				}
-			)
-				.then( ( response ) => {
-					if ( response.data.data.check ) {
-						replaceCheck( response.data.data.check );
-					}
-					notify(
-						response.data.data.message ??
-							__( 'URL saved.', 'updatebee' ),
-						'success'
-					);
-				} )
-				.catch( ( error: Error ) => {
-					notify(
-						error.message ||
-							__( 'URL could not be saved.', 'updatebee' ),
-						'error'
-					);
-				} )
-				.finally( () => {
-					setIsBusy( false );
-				} );
-		},
-		[ notify, replaceCheck ]
-	);
-
 	const saveDraft = useCallback(
 		( item: UrlCheckRow, draft: UrlCheckDraft ) => {
 			setIsBusy( true );
 			sendCommand< UrlChecksListPayload >( 'updatebee_update_url_check', {
 				nonce: item.gearNonce,
 				id: item.id,
+				url: draft.url,
 				label: draft.label,
 				enabled: draft.enabled,
 				required_phrase: draft.requiredPhrase,
@@ -397,11 +362,13 @@ const UrlChecksMain = () => {
 				enableGlobalSearch: true,
 				enableSorting: true,
 				render: ( { item } ) => (
-					<UrlCheckUrlCell
-						item={ item }
-						disabled={ isBusy }
-						onSave={ saveUrl }
-					/>
+					<button
+						type="button"
+						className="updatebee-url-check-title"
+						onClick={ () => setEditing( item ) }
+					>
+						{ item.url }
+					</button>
 				),
 			},
 			{
@@ -474,7 +441,7 @@ const UrlChecksMain = () => {
 				enableSorting: true,
 			},
 		],
-		[ isBusy, saveUrl ]
+		[]
 	);
 
 	const actions = useMemo(

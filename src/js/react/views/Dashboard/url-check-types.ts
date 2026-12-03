@@ -25,6 +25,7 @@ export type UrlCheckRow = UrlCheck & {
 };
 
 export type UrlCheckDraft = {
+	url: string;
 	label: string;
 	enabled: boolean;
 	requiredPhrase: string;

@@ -142,6 +142,7 @@ class Ajax {
 		$saved = Table_Url_Checks::update_settings(
 			$id,
 			array(
+				'url'                 => $this->posted_string( 'url' ),
 				'label'               => $this->posted_string( 'label' ),
 				'enabled'             => $this->posted_raw( 'enabled' ),
 				'required_phrase'     => $this->posted_string( 'required_phrase' ),

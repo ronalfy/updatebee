@@ -56,13 +56,23 @@
 	}
 }
 
-.updatebee-url-check-url-cell.components-base-control {
-	margin-bottom: 0;
-}
+.updatebee-url-check-title {
+	display: inline-block;
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: #2271b1;
+	font: inherit;
+	line-height: inherit;
+	text-align: left;
+	cursor: pointer;
 
-.updatebee-url-check-url-cell .components-text-control__input {
-	width: 100%;
-	min-width: 220px;
+	&:hover,
+	&:focus {
+		color: #135e96;
+		text-decoration: underline;
+	}
 }
 
 .updatebee-url-check-cell {
@@ -72,6 +82,10 @@
 	text-overflow: ellipsis;
 	vertical-align: bottom;
 	white-space: nowrap;
+}
+
+.updatebee-url-check-drawer-portal {
+	--wp-ui-drawer-z-index: 100000;
 }
 
 .updatebee-url-check-drawer-fields,

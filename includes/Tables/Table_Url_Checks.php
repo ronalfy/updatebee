@@ -365,9 +365,9 @@ class Table_Url_Checks extends Tables {
 	}
 
 	/**
-	 * Save the gear fields for one row. The URL is left unchanged.
+	 * Save the drawer fields for one row, including the URL when it is posted.
 	 *
-	 * Empty optional fields stay empty. An empty status code stays null.
+	 * Empty optional fields stay empty. An empty status code stays null. A missing URL leaves the stored URL unchanged.
 	 *
 	 * @param int                  $id       Row id.
 	 * @param array<string, mixed> $settings Gear fields.
@@ -377,6 +377,22 @@ class Table_Url_Checks extends Tables {
 		$existing = self::find( $id );
 		if ( null === $existing ) {
 			return new \WP_Error( 'url_check_not_found', __( 'URL check could not be found.', 'updatebee' ) );
+		}
+
+		if ( array_key_exists( 'url', $settings ) ) {
+			$clean_url = self::sanitize_url( $settings['url'] );
+			if ( is_wp_error( $clean_url ) ) {
+				return $clean_url;
+			}
+
+			if ( $clean_url !== $existing['url'] && self::url_id( $clean_url, (int) $existing['id'] ) > 0 ) {
+				return new \WP_Error(
+					'url_check_duplicate',
+					__( 'That URL is already in the list.', 'updatebee' )
+				);
+			}
+
+			$existing['url'] = $clean_url;
 		}
 
 		$label = array_key_exists( 'label', $settings )
