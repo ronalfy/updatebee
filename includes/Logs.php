@@ -896,7 +896,7 @@ class Logs {
 
 		// One UUID for every package in this manual upgrader run. An open automatic batch is left alone.
 		// The manual baseline, when this request took one, already chose this UUID.
-		if ( ! $this->is_auto_update && isset( $options['hook_extra']['action'] ) && 'update' === $options['hook_extra']['action'] ) {
+		if ( ! $this->is_auto_update && isset( $options['hook_extra'] ) && is_array( $options['hook_extra'] ) && ( isset( $options['hook_extra']['action'] ) || isset( $options['hook_extra']['plugin'] ) || isset( $options['hook_extra']['theme'] ) || isset( $options['hook_extra']['language_update'] ) ) ) {
 			self::begin_batch( 'manual', Url_Check_Runner::manual_batch_id() );
 		}
 
