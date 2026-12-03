@@ -5,6 +5,13 @@ interface UpdateBeeDashboard {
 	saveNonce: string;
 	resetNonce: string;
 	showTranslations: boolean;
+	initialSubtab: string;
+	settingsUrl: string;
+	urlChecksListNonce: string;
+	urlChecksCreateNonce: string;
+	urlChecksNoticesNonce: string;
+	slackWebhookConfigured: boolean;
+	discordWebhookConfigured: boolean;
 }
 
 declare const updatebeeDashboard: UpdateBeeDashboard;

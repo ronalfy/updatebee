@@ -23,6 +23,8 @@ use UpdateBee\Emails\Email_Updates_Available;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
+use UpdateBee\Tables\Table_Url_Checks;
+use UpdateBee\UrlChecks\Notices as Url_Check_Notices;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Webhooks\Store as Webhook_Store;
 
@@ -110,6 +112,7 @@ class Uninstall {
 			EasyUpdatesManager::HIDE_OPTION,
 			CompanionAutoUpdate::HIDE_OPTION,
 			Webhook_Store::OPTION_KEY,
+			Url_Check_Notices::OPTION_KEY,
 		);
 	}
 
@@ -188,6 +191,7 @@ class Uninstall {
 		Table_Plugins::drop_table();
 		Table_Themes::drop_table();
 		Table_Logs::drop_table();
+		Table_Url_Checks::drop_table();
 	}
 
 	/**

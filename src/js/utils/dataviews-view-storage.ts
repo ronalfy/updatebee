@@ -9,6 +9,7 @@ export const DATAVIEWS_STORAGE_KEYS = {
 	cronEvents: 'updatebee:dataviews:v1:cron-events',
 	upcoming: 'updatebee:dataviews:v3:upcoming',
 	webhooks: 'updatebee:dataviews:v1:webhooks',
+	urlChecks: 'updatebee:dataviews:v1:url-checks',
 } as const;
 
 type PersistableView = Omit< View, 'search' | 'page' > & {

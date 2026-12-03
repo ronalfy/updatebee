@@ -14,6 +14,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Admin\Feature_Visibility;
 use UpdateBee\Functions;
+use UpdateBee\Options;
+use UpdateBee\UrlChecks\Ajax as Url_Checks_Ajax;
 
 /**
  * Output the dashboard tab and content.
@@ -58,6 +60,15 @@ class Dashboard {
 		}
 		$deps = require Functions::get_plugin_dir( 'build/dashboard.asset.php' );
 
+		$style_deps = array( 'updatebee-admin' );
+		if ( wp_style_is( 'wp-dataviews', 'registered' ) ) {
+			$style_deps[] = 'wp-dataviews';
+		}
+
+		$initial_sub_tab = Functions::get_admin_sub_tab();
+		$slack_webhook   = Options::get_options( 'slack_webhook_url' );
+		$discord_webhook = Options::get_options( 'discord_webhook_url' );
+
 		wp_enqueue_script(
 			'updatebee-dashboard',
 			Functions::get_plugin_url( 'build/dashboard.js' ),
@@ -69,17 +80,24 @@ class Dashboard {
 		wp_enqueue_style(
 			'updatebee-dashboard',
 			Functions::get_plugin_url( 'build/dashboard.css' ),
-			array( 'updatebee-admin' ),
+			$style_deps,
 			is_string( $deps['version'] ) ? $deps['version'] : Functions::get_plugin_version()
 		);
 		wp_localize_script(
 			'updatebee-dashboard',
 			'updatebeeDashboard',
 			array(
-				'retrieveNonce'    => wp_create_nonce( 'updatebee-retrieve-dashboard-settings' ),
-				'saveNonce'        => wp_create_nonce( 'updatebee-save-dashboard-settings' ),
-				'resetNonce'       => wp_create_nonce( 'updatebee-reset-dashboard-settings' ),
-				'showTranslations' => ! Feature_Visibility::is_hidden( 'translations' ),
+				'retrieveNonce'            => wp_create_nonce( 'updatebee-retrieve-dashboard-settings' ),
+				'saveNonce'                => wp_create_nonce( 'updatebee-save-dashboard-settings' ),
+				'resetNonce'               => wp_create_nonce( 'updatebee-reset-dashboard-settings' ),
+				'showTranslations'         => ! Feature_Visibility::is_hidden( 'translations' ),
+				'initialSubtab'            => 'checks' === $initial_sub_tab ? 'checks' : 'updates',
+				'settingsUrl'              => esc_url_raw( Functions::get_settings_url( 'dashboard' ) ),
+				'urlChecksListNonce'       => wp_create_nonce( Url_Checks_Ajax::NONCE_LIST ),
+				'urlChecksCreateNonce'     => wp_create_nonce( Url_Checks_Ajax::NONCE_CREATE ),
+				'urlChecksNoticesNonce'    => wp_create_nonce( Url_Checks_Ajax::NONCE_NOTICES ),
+				'slackWebhookConfigured'   => is_string( $slack_webhook ) && '' !== $slack_webhook,
+				'discordWebhookConfigured' => is_string( $discord_webhook ) && '' !== $discord_webhook,
 			)
 		);
 

@@ -31,6 +31,7 @@ use UpdateBee\Emails\Email_Successes;
 use UpdateBee\Discord\Discord_Report;
 use UpdateBee\Emails\Email_Updates_Available;
 use UpdateBee\Slack\Slack_Report;
+use UpdateBee\UrlChecks\Ajax as Url_Checks_Ajax;
 use UpdateBee\Webhooks\Dispatcher as Webhook_Dispatcher;
 use UpdateBee\Webhooks\Rest as Webhook_Rest;
 use UpdateBee\Tables\{
@@ -38,6 +39,7 @@ use UpdateBee\Tables\{
 	Table_Logs,
 	Table_Plugins,
 	Table_Themes,
+	Table_Url_Checks,
 };
 use UpdateBee\Logs as Update_Logs;
 use UpdateBee\Updates\Fatal_Detection;
@@ -190,6 +192,13 @@ class Plugin {
 	private Webhook_Rest $webhook_rest;
 
 	/**
+	 * URL check list admin AJAX.
+	 *
+	 * @var Url_Checks_Ajax
+	 */
+	private Url_Checks_Ajax $url_checks_ajax;
+
+	/**
 	 * Email updates available reports.
 	 *
 	 * @var Email_Updates_Available
@@ -273,6 +282,7 @@ class Plugin {
 		Tables::register_table( Table_Plugins::class );
 		Tables::register_table( Table_Themes::class );
 		Tables::register_table( Table_Logs::class );
+		Tables::register_table( Table_Url_Checks::class );
 		Tables::init_tables();
 	}
 
@@ -359,5 +369,8 @@ class Plugin {
 
 		$this->webhook_rest = new Webhook_Rest();
 		$this->webhook_rest->run();
+
+		$this->url_checks_ajax = new Url_Checks_Ajax();
+		$this->url_checks_ajax->run();
 	}
 }
