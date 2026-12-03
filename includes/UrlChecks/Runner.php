@@ -219,6 +219,8 @@ class Runner {
 			$changed = self::final_urls_differ( $before, $after );
 			self::store_follow_up( (int) $row['id'], $after, $outcome, $changed );
 		}
+
+		Alerts::send_for_batch( $batch_id );
 	}
 
 	/**

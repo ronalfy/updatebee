@@ -12,6 +12,7 @@ use Mockery;
 use UpdateBee\Cron\Clear_Logs;
 use UpdateBee\Options;
 use UpdateBee\Tables\Table_Logs;
+use UpdateBee\Tables\Table_Url_Check_Results;
 
 /**
  * Clear_Logs cron test case.
@@ -149,7 +150,7 @@ class ClearLogsCronTest extends TestCase {
 		$this->stub_option_helpers();
 		$cutoff = '2023-10-14 12:00:00';
 		MonkeyFunctions\expect( 'wp_date' )
-			->once()
+			->twice()
 			->with( 'Y-m-d H:i:s', Mockery::type( 'int' ) )
 			->andReturn( $cutoff );
 		MonkeyFunctions\expect( 'get_site_option' )
@@ -168,6 +169,13 @@ class ClearLogsCronTest extends TestCase {
 			 * @var string
 			 */
 			public $base_prefix = 'wp_';
+
+			/**
+			 * SQL queries, in order.
+			 *
+			 * @var array<int, string>
+			 */
+			public $queries = array();
 
 			/**
 			 * Last SQL query.
@@ -198,6 +206,7 @@ class ClearLogsCronTest extends TestCase {
 			 * @return int
 			 */
 			public function query( $query ) {
+				$this->queries[] = $query;
 				$this->query_ran = $query;
 				return 2;
 			}
@@ -207,8 +216,12 @@ class ClearLogsCronTest extends TestCase {
 		$cron = new Clear_Logs();
 		$cron->clear_expired_logs();
 
-		$this->assertStringContainsString( 'DELETE FROM', $wpdb->query_ran );
-		$this->assertStringContainsString( Table_Logs::get_table_name(), $wpdb->query_ran );
-		$this->assertStringContainsString( "date < '" . $cutoff . "'", $wpdb->query_ran );
+		$this->assertCount( 2, $wpdb->queries );
+		$this->assertStringContainsString( 'DELETE FROM', $wpdb->queries[0] );
+		$this->assertStringContainsString( Table_Logs::get_table_name(), $wpdb->queries[0] );
+		$this->assertStringContainsString( "date < '" . $cutoff . "'", $wpdb->queries[0] );
+		$this->assertStringContainsString( Table_Url_Check_Results::get_table_name(), $wpdb->queries[1] );
+		$this->assertStringContainsString( 'COALESCE(`after_checked_at`, `before_checked_at`)', $wpdb->queries[1] );
+		$this->assertStringNotContainsString( 'url_checks', $wpdb->queries[1] );
 	}
 }

@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Options;
 use UpdateBee\Tables\Table_Logs;
+use UpdateBee\Tables\Table_Url_Check_Results;
 
 /**
  * Schedule and run expired-log cleanup.
@@ -53,7 +54,9 @@ class Clear_Logs {
 	}
 
 	/**
-	 * Delete logs older than the configured retention window.
+	 * Delete logs and URL-check results older than the configured retention window.
+	 *
+	 * The URL list is kept. Only result rows from past runs expire.
 	 */
 	public function clear_expired_logs(): void {
 		$days = self::get_retention_days();
@@ -62,6 +65,7 @@ class Clear_Logs {
 		}
 
 		Table_Logs::clear_logs_older_than( $days );
+		Table_Url_Check_Results::clear_older_than( $days );
 	}
 
 	/**

@@ -40,6 +40,9 @@ import Loader from '../../components/Loader';
 import usePersistedDataView from '../../hooks/usePersistedDataView';
 import UpcomingRunResultsModal, {
 	type UpcomingRunResultItem,
+	type UpcomingUrlCheck,
+	type UpcomingUrlCheckOutcome,
+	type UpcomingUrlCheckPresence,
 } from './UpcomingRunResultsModal';
 import { getUpcomingActions } from './upcoming-actions';
 
@@ -48,6 +51,12 @@ const DELAY_SAVED_EVENT = 'updatebee-delay-saved';
 const skippedIcon = (
 	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
 		<path d="M 22.771484 8 C 10.241643 8 5.1074219 20.943359 5.1074219 20.943359 A 1.50015 1.50015 0 1 0 7.8925781 22.056641 C 7.8925781 22.056641 12.331325 11 22.771484 11 C 30.28751 11 35.193851 16.763345 37.361328 20 L 32.5 20 A 1.50015 1.50015 0 1 0 32.5 23 L 41.5 23 A 1.50015 1.50015 0 0 0 43 21.5 L 43 12.5 A 1.50015 1.50015 0 0 0 41.476562 10.978516 A 1.50015 1.50015 0 0 0 40 12.5 L 40 18.523438 C 37.58816 14.823063 31.910736 8 22.771484 8 z M 7.5 28 C 5.57 28 4 29.57 4 31.5 L 4 36.5 C 4 38.43 5.57 40 7.5 40 L 12.5 40 C 14.43 40 16 38.43 16 36.5 L 16 31.5 C 16 29.57 14.43 28 12.5 28 L 7.5 28 z M 21.5 28 C 19.57 28 18 29.57 18 31.5 L 18 36.5 C 18 38.43 19.57 40 21.5 40 L 26.5 40 C 28.43 40 30 38.43 30 36.5 L 30 31.5 C 30 29.57 28.43 28 26.5 28 L 21.5 28 z M 35.5 28 C 33.57 28 32 29.57 32 31.5 L 32 36.5 C 32 38.43 33.57 40 35.5 40 L 40.5 40 C 42.43 40 44 38.43 44 36.5 L 44 31.5 C 44 29.57 42.43 28 40.5 28 L 35.5 28 z" />
+	</svg>
+);
+
+const pageChecksIcon = (
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+		<path d="M44,10c3.31,0,6,2.69,6,6v32c0,3.31-2.69,6-6,6H20c-3.31,0-6-2.69-6-6V16c0-3.31,2.69-6,6-6H44z M25,17	c-1.104,0-2,0.896-2,2s0.896,2,2,2h14c1.104,0,2-0.896,2-2s-0.896-2-2-2H25z M24,47c1.104,0,2-0.895,2-2c0-1.105-0.896-2-2-2	s-2,0.895-2,2C22,46.105,22.896,47,24,47z M24,39c1.104,0,2-0.895,2-2c0-1.105-0.896-2-2-2s-2,0.895-2,2C22,38.105,22.896,39,24,39z M24,31c1.104,0,2-0.895,2-2c0-1.105-0.896-2-2-2s-2,0.895-2,2C22,30.105,22.896,31,24,31z M40,47c1.104,0,2-0.896,2-2s-0.896-2-2-2	h-8c-1.104,0-2,0.896-2,2s0.896,2,2,2H40z M40,39c1.104,0,2-0.896,2-2s-0.896-2-2-2h-8c-1.104,0-2,0.896-2,2s0.896,2,2,2H40z M40,31	c1.104,0,2-0.896,2-2s-0.896-2-2-2h-8c-1.104,0-2,0.896-2,2s0.896,2,2,2H40z" />
 	</svg>
 );
 
@@ -102,6 +111,7 @@ type LastRun = RunMoment & {
 	skipped: number;
 	batch_id: string;
 	items: UpcomingRunResultItem[];
+	url_checks: UpcomingUrlCheck[];
 };
 
 type UpcomingPayload = {
@@ -419,7 +429,104 @@ const normalizeLastRun = ( value: unknown ): LastRun | null => {
 		skipped: normalizeDays( candidate.skipped ),
 		batch_id: isBatchId( batchId ) ? batchId : '',
 		items,
+		url_checks: normalizeUrlChecks( candidate.url_checks ),
 	};
+};
+
+const URL_CHECK_OUTCOMES: UpcomingUrlCheckOutcome[] = [
+	'healthy',
+	'already_failing',
+	'recovered',
+	'regressed',
+	'incomplete',
+];
+
+const URL_CHECK_PRESENCE: UpcomingUrlCheckPresence[] = [
+	'present',
+	'absent',
+	'unconfirmed',
+];
+
+/**
+ * HTTP status from the last-run payload.
+ *
+ * @param value Incoming status.
+ */
+const normalizeUrlStatus = ( value: unknown ): number | null => {
+	return 'number' === typeof value && Number.isInteger( value ) && value >= 0
+		? value
+		: null;
+};
+
+/**
+ * Phrase or selector presence from the last-run payload.
+ *
+ * @param value Incoming presence.
+ */
+const normalizeUrlPresence = (
+	value: unknown
+): UpcomingUrlCheckPresence | null => {
+	return URL_CHECK_PRESENCE.includes( value as UpcomingUrlCheckPresence )
+		? ( value as UpcomingUrlCheckPresence )
+		: null;
+};
+
+/**
+ * Page checks for the latest run. Rows without a URL or outcome are dropped.
+ *
+ * @param value Incoming checks.
+ */
+const normalizeUrlChecks = ( value: unknown ): UpcomingUrlCheck[] => {
+	if ( ! Array.isArray( value ) ) {
+		return [];
+	}
+
+	return value.flatMap( ( item ) => {
+		if ( ! item || 'object' !== typeof item ) {
+			return [];
+		}
+
+		const row = item as Partial< UpcomingUrlCheck >;
+		if ( 'string' !== typeof row.url || 'string' !== typeof row.outcome ) {
+			return [];
+		}
+
+		if (
+			! URL_CHECK_OUTCOMES.includes( row.outcome as UpcomingUrlCheckOutcome )
+		) {
+			return [];
+		}
+
+		return [
+			{
+				label: 'string' === typeof row.label ? row.label : '',
+				url: row.url,
+				outcome: row.outcome as UpcomingUrlCheckOutcome,
+				before_status: normalizeUrlStatus( row.before_status ),
+				after_status: normalizeUrlStatus( row.after_status ),
+				final_url: 'string' === typeof row.final_url ? row.final_url : '',
+				phrase: normalizeUrlPresence( row.phrase ),
+				selector: normalizeUrlPresence( row.selector ),
+				final_url_changed: true === row.final_url_changed,
+				error: 'string' === typeof row.error ? row.error : '',
+			},
+		];
+	} );
+};
+
+/**
+ * Page checks that regressed, were already failing, or did not finish.
+ *
+ * @param checks Checks from the latest run.
+ */
+const urlChecksNeedingAttention = ( checks: UpcomingUrlCheck[] ): number => {
+	return checks.filter( ( check ) => {
+		return (
+			'regressed' === check.outcome ||
+			'already_failing' === check.outcome ||
+			'incomplete' === check.outcome
+		);
+	} ).length;
 };
 
 /**
@@ -457,6 +564,9 @@ const UpcomingUpdates = () => {
 	const [ skippedCount, setSkippedCount ] = useState( 0 );
 	const [ lastRun, setLastRun ] = useState< LastRun | null >( null );
 	const [ isResultsOpen, setIsResultsOpen ] = useState( false );
+	const pageChecksNeedingAttention = urlChecksNeedingAttention(
+		lastRun?.url_checks ?? []
+	);
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
 	const saveVersionRef = useRef( 0 );
 	const [ isLoading, setIsLoading ] = useState( true );
@@ -1149,6 +1259,40 @@ const UpcomingUpdates = () => {
 										) }
 									</span>
 								) }
+								{ 0 < lastRun.url_checks.length && (
+									<span
+										className={ `updatebee-upcoming-run-status ${
+											0 < pageChecksNeedingAttention
+												? 'updatebee-upcoming-run-status-failure'
+												: 'updatebee-upcoming-run-status-success'
+										}` }
+									>
+										<span aria-hidden="true">
+											{ pageChecksIcon }
+										</span>
+										{ 0 < pageChecksNeedingAttention
+											? sprintf(
+													/* translators: %d: page checks that regressed, were already failing, or did not finish. */
+													_n(
+														'%d page check needs attention',
+														'%d page checks need attention',
+														pageChecksNeedingAttention,
+														'updatebee'
+													),
+													pageChecksNeedingAttention
+												)
+											: sprintf(
+													/* translators: %d: page checks that were healthy or recovered. */
+													_n(
+														'%d page check passed',
+														'%d page checks passed',
+														lastRun.url_checks.length,
+														'updatebee'
+													),
+													lastRun.url_checks.length
+												) }
+									</span>
+								) }
 							</p>
 							<button
 								type="button"
@@ -1228,6 +1372,7 @@ const UpcomingUpdates = () => {
 			<UpcomingRunResultsModal
 				isOpen={ isResultsOpen }
 				items={ lastRun?.items ?? [] }
+				urlChecks={ lastRun?.url_checks ?? [] }
 				logsUrl={ updatebeeUpcoming.logsUrl }
 				batchId={ lastRun?.batch_id ?? '' }
 				onClose={ () => {

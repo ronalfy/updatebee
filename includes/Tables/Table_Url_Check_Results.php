@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * One row per URL per update run.
  *
  * The row keeps a copy of the check from the moment it ran, plus the before
- * and after fetch. Response bodies are not stored. Retention is phase 3.
+ * and after fetch. Response bodies are not stored. Retention follows the log window.
  */
 class Table_Url_Check_Results extends Tables {
 
@@ -361,6 +361,119 @@ class Table_Url_Check_Results extends Tables {
 	}
 
 	/**
+	 * Compact rows for the latest-run view.
+	 *
+	 * The query leaves out body hashes and extracted text. Those columns can be
+	 * a megabyte each, and the Upcoming screen does not show them.
+	 *
+	 * @param string $batch_id Version 4 UUID.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function summaries_for_batch( string $batch_id ): array {
+		global $wpdb;
+
+		$batch_id = Table_Logs::sanitize_batch_id( $batch_id );
+		if ( ! is_string( $batch_id ) || ! is_object( $wpdb ) || ! isset( $wpdb->base_prefix ) ) {
+			return array();
+		}
+
+		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return array();
+		}
+
+		$table_name = \esc_sql( static::get_table_name() );
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Plugin-owned table; name escaped with esc_sql.
+		$results = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT `url`, `label`, `required_phrase`, `css_selector`, `before_status`, `after_status`, `after_final_url`, `after_phrase_present`, `after_selector_present`, `after_error`, `outcome`, `final_url_changed` FROM `{$table_name}` WHERE `batch_id` = %s ORDER BY `id` ASC",
+				$batch_id
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( ! is_array( $results ) ) {
+			return array();
+		}
+
+		$summaries = array();
+		foreach ( $results as $row ) {
+			if ( is_array( $row ) ) {
+				$summaries[] = self::summary( $row );
+			}
+		}
+
+		return $summaries;
+	}
+
+	/**
+	 * One URL row for Upcoming, without stored page text or body hashes.
+	 *
+	 * @param array<string, mixed> $row Result row or the compact select.
+	 * @return array<string, mixed>
+	 */
+	public static function summary( array $row ): array {
+		$outcome = isset( $row['outcome'] ) ? (string) $row['outcome'] : '';
+		if ( ! in_array( $outcome, self::OUTCOMES, true ) ) {
+			$outcome = 'incomplete';
+		}
+
+		$final_url = isset( $row['after_final_url'] ) && is_string( $row['after_final_url'] ) ? $row['after_final_url'] : '';
+		$error     = isset( $row['after_error'] ) && is_string( $row['after_error'] ) ? $row['after_error'] : '';
+
+		return array(
+			'label'             => isset( $row['label'] ) ? (string) $row['label'] : '',
+			'url'               => isset( $row['url'] ) ? (string) $row['url'] : '',
+			'outcome'           => $outcome,
+			'before_status'     => self::summary_status( $row['before_status'] ?? null ),
+			'after_status'      => self::summary_status( $row['after_status'] ?? null ),
+			'final_url'         => $final_url,
+			'phrase'            => self::summary_presence( $row['required_phrase'] ?? '', $row['after_phrase_present'] ?? null ),
+			'selector'          => self::summary_presence( $row['css_selector'] ?? '', $row['after_selector_present'] ?? null ),
+			'final_url_changed' => self::is_on( $row['final_url_changed'] ?? false ),
+			'error'             => $error,
+		);
+	}
+
+	/**
+	 * Delete result rows older than the log retention window.
+	 *
+	 * The URL list is a separate table and is not touched. A row is dated by the
+	 * follow-up when that pass finished, otherwise by the baseline.
+	 *
+	 * @param int $days Retention window in days.
+	 * @return bool True when the query succeeds.
+	 */
+	public static function clear_older_than( int $days ): bool {
+		if ( $days < 1 ) {
+			return false;
+		}
+
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) ) {
+			return false;
+		}
+
+		$table_name = \esc_sql( static::get_table_name() );
+		$cutoff     = wp_date( 'Y-m-d H:i:s', time() - ( $days * DAY_IN_SECONDS ) );
+		if ( ! is_string( $cutoff ) || '' === $cutoff ) {
+			return false;
+		}
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Plugin-owned table; name escaped with esc_sql.
+		$result = $wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM `{$table_name}` WHERE COALESCE(`after_checked_at`, `before_checked_at`) < %s",
+				$cutoff
+			)
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		return false !== $result;
+	}
+
+	/**
 	 * Store the baseline snapshot for one URL.
 	 *
 	 * The follow-up columns stay empty. The outcome stays incomplete until that pass finishes.
@@ -613,6 +726,49 @@ class Table_Url_Check_Results extends Tables {
 		}
 
 		return 1 === $flag;
+	}
+
+	/**
+	 * HTTP status for the Upcoming summary, or null when it was not recorded.
+	 *
+	 * @param mixed $value Stored status.
+	 * @return int|null
+	 */
+	private static function summary_status( $value ): ?int {
+		if ( is_int( $value ) ) {
+			return $value;
+		}
+
+		if ( is_string( $value ) && preg_match( '/^\d+$/', $value ) ) {
+			return (int) $value;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Phrase or selector presence when that check was configured.
+	 *
+	 * An empty configuration stays null so the screen can omit the line.
+	 *
+	 * @param mixed $configured Phrase or selector saved with the row.
+	 * @param mixed $flag       Follow-up presence flag.
+	 * @return string|null present, absent, unconfirmed, or null when not configured.
+	 */
+	private static function summary_presence( $configured, $flag ): ?string {
+		if ( ! is_string( $configured ) || '' === $configured ) {
+			return null;
+		}
+
+		if ( true === $flag || 1 === $flag || '1' === $flag ) {
+			return 'present';
+		}
+
+		if ( false === $flag || 0 === $flag || '0' === $flag ) {
+			return 'absent';
+		}
+
+		return 'unconfirmed';
 	}
 
 	/**

@@ -16,9 +16,32 @@ export type UpcomingRunResultItem = {
 	result: UpcomingRunResult;
 };
 
+export type UpcomingUrlCheckOutcome =
+	| 'healthy'
+	| 'already_failing'
+	| 'recovered'
+	| 'regressed'
+	| 'incomplete';
+
+export type UpcomingUrlCheckPresence = 'present' | 'absent' | 'unconfirmed';
+
+export type UpcomingUrlCheck = {
+	label: string;
+	url: string;
+	outcome: UpcomingUrlCheckOutcome;
+	before_status: number | null;
+	after_status: number | null;
+	final_url: string;
+	phrase: UpcomingUrlCheckPresence | null;
+	selector: UpcomingUrlCheckPresence | null;
+	final_url_changed: boolean;
+	error: string;
+};
+
 type UpcomingRunResultsModalProps = {
 	isOpen: boolean;
 	items: UpcomingRunResultItem[];
+	urlChecks: UpcomingUrlCheck[];
 	logsUrl: string;
 	batchId: string;
 	onClose: () => void;
@@ -77,12 +100,98 @@ const resultClassName = ( result: UpcomingRunResult ): string => {
 };
 
 /**
- * Short table of what the last batch updated.
+ * Status pair for one page check.
+ *
+ * @param status Stored HTTP status.
+ */
+const statusText = ( status: number | null ): string => {
+	return null === status ? '—' : String( status );
+};
+
+/**
+ * Outcome label for one page check.
+ *
+ * @param outcome Stored outcome.
+ */
+const urlOutcomeLabel = ( outcome: UpcomingUrlCheckOutcome ): string => {
+	switch ( outcome ) {
+		case 'healthy':
+			return __( 'Healthy', 'updatebee' );
+		case 'already_failing':
+			return __( 'Already failing', 'updatebee' );
+		case 'recovered':
+			return __( 'Recovered', 'updatebee' );
+		case 'regressed':
+			return __( 'Regressed', 'updatebee' );
+		case 'incomplete':
+			return __( 'Incomplete', 'updatebee' );
+		default:
+			return '';
+	}
+};
+
+/**
+ * Color class for a page-check outcome.
+ *
+ * @param outcome Stored outcome.
+ */
+const urlOutcomeClassName = ( outcome: UpcomingUrlCheckOutcome ): string => {
+	if ( 'healthy' === outcome || 'recovered' === outcome ) {
+		return 'updatebee-upcoming-result-success';
+	}
+
+	if ( 'incomplete' === outcome ) {
+		return 'updatebee-upcoming-result-skipped';
+	}
+
+	return 'updatebee-upcoming-result-failure';
+};
+
+/**
+ * Phrase or selector line when that check was configured.
+ *
+ * @param kind     Phrase or selector.
+ * @param presence Follow-up presence.
+ */
+const presenceLabel = (
+	kind: 'phrase' | 'selector',
+	presence: UpcomingUrlCheckPresence
+): string => {
+	if ( 'phrase' === kind ) {
+		if ( 'present' === presence ) {
+			return __( 'Phrase present', 'updatebee' );
+		}
+		if ( 'absent' === presence ) {
+			return __( 'Phrase missing', 'updatebee' );
+		}
+		return __( 'Phrase not confirmed', 'updatebee' );
+	}
+
+	if ( 'present' === presence ) {
+		return __( 'Selector present', 'updatebee' );
+	}
+	if ( 'absent' === presence ) {
+		return __( 'Selector missing', 'updatebee' );
+	}
+	return __( 'Selector not confirmed', 'updatebee' );
+};
+
+/**
+ * Page name shown in the checks table.
+ *
+ * @param check One URL result.
+ */
+const pageLabel = ( check: UpcomingUrlCheck ): string => {
+	return '' !== check.label ? check.label : check.url;
+};
+
+/**
+ * Short table of what the last batch updated, plus the page checks from that run.
  *
  * @param props Modal state and batch rows.
  */
 const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
-	const { isOpen, items, logsUrl, batchId, onClose } = props;
+	const { isOpen, items, urlChecks, logsUrl, batchId, onClose } = props;
 
 	if ( ! isOpen ) {
 		return null;
@@ -94,8 +203,12 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 		<Modal
 			className="updatebee-upcoming-results-modal"
 			title={ __( 'Last update run', 'updatebee' ) }
+			size="large"
 			onRequestClose={ onClose }
 		>
+			<h3 className="updatebee-upcoming-results-heading">
+				{ __( 'Updates', 'updatebee' ) }
+			</h3>
 			<table className="updatebee-upcoming-results-table">
 				<thead>
 					<tr>
@@ -126,6 +239,95 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 					} ) }
 				</tbody>
 			</table>
+			{ 0 < urlChecks.length && (
+				<section className="updatebee-upcoming-results-section">
+					<h3 className="updatebee-upcoming-results-heading">
+						{ __( 'Page checks', 'updatebee' ) }
+					</h3>
+					<table className="updatebee-upcoming-results-table">
+						<thead>
+							<tr>
+								<th scope="col">{ __( 'Page', 'updatebee' ) }</th>
+								<th scope="col">
+									{ __( 'Status', 'updatebee' ) }
+								</th>
+								<th scope="col">
+									{ __( 'Result', 'updatebee' ) }
+								</th>
+							</tr>
+						</thead>
+						<tbody>
+							{ urlChecks.map( ( check, index ) => {
+								return (
+									<tr key={ `${ check.url }:${ index }` }>
+										<td className="updatebee-upcoming-url-detail">
+											{ pageLabel( check ) }
+											{ '' !== check.label && (
+												<span className="updatebee-upcoming-url-meta">
+													{ check.url }
+												</span>
+											) }
+										</td>
+										<td className="updatebee-upcoming-url-detail">
+											{ `${ statusText(
+												check.before_status
+											) } → ${ statusText(
+												check.after_status
+											) }` }
+											{ '' !== check.final_url &&
+												check.final_url !== check.url && (
+													<span className="updatebee-upcoming-url-meta">
+														{ check.final_url }
+													</span>
+												) }
+											{ check.final_url_changed && (
+												<span className="updatebee-upcoming-url-meta">
+													{ __(
+														'Final URL changed',
+														'updatebee'
+													) }
+												</span>
+											) }
+										</td>
+										<td>
+											<span
+												className={ urlOutcomeClassName(
+													check.outcome
+												) }
+											>
+												{ urlOutcomeLabel(
+													check.outcome
+												) }
+											</span>
+											{ null !== check.phrase && (
+												<span className="updatebee-upcoming-url-meta">
+													{ presenceLabel(
+														'phrase',
+														check.phrase
+													) }
+												</span>
+											) }
+											{ null !== check.selector && (
+												<span className="updatebee-upcoming-url-meta">
+													{ presenceLabel(
+														'selector',
+														check.selector
+													) }
+												</span>
+											) }
+											{ '' !== check.error && (
+												<span className="updatebee-upcoming-url-meta">
+													{ check.error }
+												</span>
+											) }
+										</td>
+									</tr>
+								);
+							} ) }
+						</tbody>
+					</table>
+				</section>
+			) }
 			{ '' !== logsHref && (
 				<div className="updatebee-upcoming-results-footer">
 					<Button variant="secondary" href={ logsHref }>
