@@ -487,6 +487,27 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertNull( $row['before_phrase_present'] );
 	}
 
+	/** A complete gzip body is available to page checks. */
+	public function test_gzip_response_is_decoded_before_requests(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 2000.0 );
+		$body     = gzencode( 'recipe' );
+		$response = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " . strlen( $body ) . "\r\n\r\n" . $body;
+		Runner::decode_response( $response );
+		$this->assertStringNotContainsString( 'Content-Encoding:', $response );
+		$this->assertStringEndsWith( "\r\n\r\nrecipe", $response );
+	}
+
+	/** Compressed bodies cannot expand beyond the body limit. */
+	public function test_gzip_expansion_above_cap_is_rejected(): void {
+		$deadline = new \ReflectionProperty( Runner::class, 'request_deadline' );
+		$deadline->setValue( null, 2000.0 );
+		$body     = gzencode( str_repeat( 'a', Runner::BODY_LIMIT + 1 ) );
+		$response = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " . strlen( $body ) . "\r\n\r\n" . $body;
+		$this->expectException( \RuntimeException::class );
+		Runner::decode_response( $response );
+	}
+
 	/**
 	 * A selector the matcher cannot read is incomplete, not a missing element.
 	 */
@@ -917,6 +938,7 @@ class UrlCheckRunnerTest extends TestCase {
 				array( 'admin_action_do-translation-upgrade', 0 ),
 				array( 'requests-requests.before_redirect', 0 ),
 				array( 'requests-request.progress', 0 ),
+				array( 'requests-requests.before_parse', 0 ),
 				array( 'http_api_curl', 0 ),
 			),
 			$added
