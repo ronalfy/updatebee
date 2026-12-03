@@ -21,6 +21,7 @@ use UpdateBee\Updates\Init as Updates_Init;
 use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upcoming;
 use UpdateBee\Updates\Version_Controlled;
+use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
 /**
  * Installs one approved plugin or theme when the live offer still matches.
@@ -461,6 +462,8 @@ class Manual_Run {
 			return $updates;
 		};
 
+		// This request id is already authorized. Use it for the baseline and the shutdown follow-up.
+		Url_Check_Runner::capture_manual_baseline_for( $request_id );
 		Logs::begin_batch( 'manual', $request_id );
 		add_filter( $hook, $pin, PHP_INT_MAX );
 		try {

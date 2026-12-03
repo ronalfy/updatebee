@@ -19,6 +19,7 @@ use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
 /**
  * Class Logs
@@ -102,6 +103,9 @@ class Logs {
 		add_action( 'wp_maybe_auto_update', array( self::class, 'begin_automatic_batch' ), 0 );
 		add_action( 'wp_maybe_auto_update', array( self::class, 'end_automatic_batch' ), 11 );
 
+		// WordPress fires this after it accepts an offer and before maintenance mode.
+		// Priority 0 stores the page-check baseline before the version-store callback.
+		add_action( 'pre_auto_update', array( self::class, 'capture_automatic_url_baseline' ), 0 );
 		add_action( 'pre_auto_update', array( $this, 'pre_auto_update_version_store' ), 10, 3 );
 
 		add_filter( 'upgrader_package_options', array( $this, 'initialize_log_messages' ), 10, 1 );
@@ -361,9 +365,28 @@ class Logs {
 	public static function begin_automatic_batch(): void {
 		$already_open = is_string( self::$batch_id ) && '' !== self::$batch_id && 'automatic' === self::$batch_owner;
 		self::begin_batch( 'automatic' );
-		if ( ! $already_open ) {
-			self::$automatic_action_owns_batch = true;
+		if ( $already_open ) {
+			return;
 		}
+
+		// This action opened the batch. The baseline waits for pre_auto_update,
+		// which runs only after WordPress accepts an offer.
+		self::$automatic_action_owns_batch = true;
+	}
+
+	/**
+	 * Store the page-check baseline once WordPress has accepted an offer.
+	 *
+	 * Disabled, locked, and held-only runs return before this hook. A later item
+	 * in the same batch does not fetch again.
+	 */
+	public static function capture_automatic_url_baseline(): void {
+		$batch_id = self::current_batch_id();
+		if ( ! is_string( $batch_id ) ) {
+			return;
+		}
+
+		Url_Check_Runner::capture_baseline( $batch_id );
 	}
 
 	/**
@@ -374,7 +397,13 @@ class Logs {
 			return;
 		}
 
-		$run_id                            = is_string( self::$batch_id ) ? self::$batch_id : '';
+		$run_id = is_string( self::$batch_id ) ? self::$batch_id : '';
+		// Follow-up while the UUID is still open, and only after a baseline.
+		// Maintenance mode is already off: core's updater returned at priority 10,
+		// and this callback is priority 11.
+		if ( Url_Check_Runner::has_baseline( $run_id ) ) {
+			Url_Check_Runner::capture_follow_up( $run_id );
+		}
 		self::$automatic_action_owns_batch = false;
 		self::end_batch( 'automatic' );
 		self::store_finished_automatic_run( $run_id );
@@ -793,6 +822,13 @@ class Logs {
 	public function perform_shutdown_task(): void {
 		$this->maybe_flush_log_messages();
 
+		// The manual baseline stored its UUID before maintenance mode. Fetch the
+		// follow-up with that id before this batch closes. An automatic run already
+		// fetched on the action that owns it, and the completion action is not a fetch.
+		if ( ! $this->is_auto_update ) {
+			Url_Check_Runner::capture_manual_follow_up();
+		}
+
 		// Rows flushed above were opened with the upgrader. Close that run after they are stored.
 		self::end_batch( 'manual' );
 
@@ -859,8 +895,9 @@ class Logs {
 		}
 
 		// One UUID for every package in this manual upgrader run. An open automatic batch is left alone.
-		if ( ! $this->is_auto_update && isset( $options['hook_extra']['action'] ) && 'update' === $options['hook_extra']['action'] ) {
-			self::begin_batch( 'manual' );
+		// The manual baseline, when this request took one, already chose this UUID.
+		if ( ! $this->is_auto_update && isset( $options['hook_extra'] ) && is_array( $options['hook_extra'] ) && ( isset( $options['hook_extra']['action'] ) || isset( $options['hook_extra']['plugin'] ) || isset( $options['hook_extra']['theme'] ) || isset( $options['hook_extra']['language_update'] ) ) ) {
+			self::begin_batch( 'manual', Url_Check_Runner::manual_batch_id() );
 		}
 
 		if ( isset( $options['hook_extra']['plugin'] ) ) {
@@ -988,7 +1025,7 @@ class Logs {
 		}
 
 		if ( ! $this->is_auto_update ) {
-			self::begin_batch( 'manual' );
+			self::begin_batch( 'manual', Url_Check_Runner::manual_batch_id() );
 		}
 
 		global $wp_version;

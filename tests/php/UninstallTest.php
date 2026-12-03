@@ -61,6 +61,7 @@ class UninstallTest extends TestCase {
 				'updatebee_hide_eum_importer',
 				'updatebee_hide_cau_importer',
 				'updatebee_webhooks',
+				'updatebee_url_check_notices',
 				'updatebee_branding',
 			),
 			$deleted_site_meta
@@ -73,6 +74,10 @@ class UninstallTest extends TestCase {
 				'updatebee_themes_schema',
 				'updatebee_logs_version',
 				'updatebee_logs_schema',
+				'updatebee_url_checks_version',
+				'updatebee_url_checks_schema',
+				'updatebee_url_check_results_version',
+				'updatebee_url_check_results_schema',
 			),
 			$deleted_options
 		);
@@ -99,6 +104,8 @@ class UninstallTest extends TestCase {
 		$this->assertStringContainsString( 'wp_updatebee_plugins', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_themes', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_logs', implode( ' ', $queries ) );
+		$this->assertStringContainsString( 'wp_updatebee_url_checks', implode( ' ', $queries ) );
+		$this->assertStringContainsString( 'wp_updatebee_url_check_results', implode( ' ', $queries ) );
 	}
 
 	/**
@@ -231,8 +238,8 @@ class UninstallTest extends TestCase {
 		Uninstall::clear_data();
 
 		$this->assertSame( array( 1, 2 ), $switched );
-		$this->assertCount( 12, $deleted_options );
-		$this->assertCount( 6, $queries );
+		$this->assertCount( 20, $deleted_options );
+		$this->assertCount( 10, $queries );
 	}
 
 	/**

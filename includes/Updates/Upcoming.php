@@ -16,6 +16,7 @@ use UpdateBee\Emails\Available_Updates;
 use UpdateBee\Functions;
 use UpdateBee\Options;
 use UpdateBee\Tables\Table_Logs;
+use UpdateBee\Tables\Table_Url_Check_Results;
 
 /**
  * Build the upcoming-updates list.
@@ -312,14 +313,17 @@ class Upcoming {
 
 		$batch_id = isset( $batch['batch_id'] ) ? Table_Logs::sanitize_batch_id( $batch['batch_id'] ) : null;
 
+		$batch_uuid = is_string( $batch_id ) ? $batch_id : '';
+
 		return array(
 			'date'       => self::format_mysql_local( $stored, 'date_format', 'F j, Y' ),
 			'time'       => self::format_mysql_local( $stored, 'time_format', 'g:i a' ),
 			'successful' => isset( $batch['successful'] ) ? absint( $batch['successful'] ) : 0,
 			'failed'     => isset( $batch['failed'] ) ? absint( $batch['failed'] ) : 0,
 			'skipped'    => isset( $batch['skipped'] ) ? absint( $batch['skipped'] ) : 0,
-			'batch_id'   => is_string( $batch_id ) ? $batch_id : '',
+			'batch_id'   => $batch_uuid,
 			'items'      => $items,
+			'url_checks' => '' === $batch_uuid ? array() : Table_Url_Check_Results::summaries_for_batch( $batch_uuid ),
 		);
 	}
 

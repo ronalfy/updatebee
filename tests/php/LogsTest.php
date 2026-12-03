@@ -83,6 +83,13 @@ class LogsTest extends TestCase {
 		$this->assertContains(
 			array(
 				'hook'     => 'pre_auto_update',
+				'priority' => 0,
+			),
+			$hooks
+		);
+		$this->assertContains(
+			array(
+				'hook'     => 'pre_auto_update',
 				'priority' => 10,
 			),
 			$hooks
@@ -876,6 +883,7 @@ class LogsTest extends TestCase {
 	 */
 	public function test_manual_upgrader_logs_share_one_batch_id(): void {
 		$this->stub_log_helpers();
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
 		$this->stub_batch_uuids(
 			array(
 				'11111111-1111-4111-8111-111111111111',
@@ -919,14 +927,14 @@ class LogsTest extends TestCase {
 		$logs->initialize_log_messages(
 			array(
 				'hook_extra' => array(
-					'action' => 'update',
+					'plugin' => 'hello-dolly/hello.php',
 				),
 			)
 		);
 		$logs->initialize_log_messages(
 			array(
 				'hook_extra' => array(
-					'action' => 'update',
+					'plugin' => 'akismet/akismet.php',
 				),
 			)
 		);

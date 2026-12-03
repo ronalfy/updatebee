@@ -24,7 +24,8 @@ type SnackbarState = {
 	type: SnackbarType;
 };
 
-const DashboardFooter = () => {
+const DashboardFooter = ( props: { showSaveBar: boolean } ) => {
+	const { showSaveBar } = props;
 	const { handleSubmit, reset, control } =
 		useFormContext< DashboardSettingsForm >();
 	const { isDirty, errors } = useFormState( { control } );
@@ -133,7 +134,7 @@ const DashboardFooter = () => {
 			} );
 	};
 
-	return (
+	return showSaveBar ? (
 		<Fill name="updatebeeFooter">
 			<FloatingNotice
 				isVisible={ snackbar.isVisible }
@@ -151,7 +152,7 @@ const DashboardFooter = () => {
 				hasErrors={ hasErrors }
 			/>
 		</Fill>
-	);
+	) : null;
 };
 
 export default DashboardFooter;

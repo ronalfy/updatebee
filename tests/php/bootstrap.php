@@ -159,7 +159,13 @@ if ( ! function_exists( 'sanitize_email' ) ) {
 	 * @return string
 	 */
 	function sanitize_email( $email ) {
-		return is_string( $email ) ? trim( $email ) : '';
+		if ( ! is_string( $email ) ) {
+			return '';
+		}
+
+		$email = trim( $email );
+
+		return (string) preg_replace( '/[^a-zA-Z0-9.!#$%&\'*+\/=?^_`{|}~@-]/', '', $email );
 	}
 }
 

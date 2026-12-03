@@ -36,6 +36,19 @@ abstract class TestCase extends PHPUnitTestCase {
 		// Patchwork keeps a function defined once any test stubs it, so later tests need a default.
 		MonkeyFunctions\when( 'get_theme_root' )->justReturn( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/themes' : '' );
 		MonkeyFunctions\when( 'wp_get_theme' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_http_validate_url' )->alias(
+			static function ( $url ) {
+				if ( ! is_string( $url ) ) {
+					return false;
+				}
+
+				if ( str_starts_with( $url, 'https://' ) || str_starts_with( $url, 'http://' ) ) {
+					return $url;
+				}
+
+				return false;
+			}
+		);
 	}
 
 	/**
