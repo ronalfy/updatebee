@@ -32,6 +32,7 @@ class TableUrlChecksTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'current_time' )->justReturn( '2026-12-02 19:00:00' );
+		MonkeyFunctions\when( 'wp_parse_url' )->alias( 'parse_url' );
 		MonkeyFunctions\when( 'wp_http_validate_url' )->alias(
 			static function ( $url ) {
 				if ( ! is_string( $url ) ) {
@@ -133,6 +134,26 @@ class TableUrlChecksTest extends TestCase {
 
 		$this->assertInstanceOf( \WP_Error::class, $saved );
 		$this->assertSame( 'url_check_invalid_url', $saved->get_error_code() );
+		$this->assertSame( 'Enter an absolute http or https URL.', $saved->get_error_message() );
+		$this->assertNull( $wpdb->inserted );
+	}
+
+	/**
+	 * A local address on another host is rejected with the site-address message.
+	 */
+	public function test_insert_rejects_a_local_url_on_another_host(): void {
+		MonkeyFunctions\when( 'wp_http_validate_url' )->justReturn( false );
+		$wpdb = $this->create_wpdb();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::insert( 'https://mediaron.local/check/' );
+
+		$this->assertInstanceOf( \WP_Error::class, $saved );
+		$this->assertSame( 'url_check_invalid_url', $saved->get_error_code() );
+		$this->assertSame(
+			'That URL is invalid. It must be a URL for this site, not another site.',
+			$saved->get_error_message()
+		);
 		$this->assertNull( $wpdb->inserted );
 	}
 

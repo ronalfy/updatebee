@@ -494,21 +494,43 @@ class Table_Url_Checks extends Tables {
 	/**
 	 * Keep an absolute http or https URL that wp_safe_remote_get() can request.
 	 *
+	 * A public address is allowed. A local address is allowed only when it belongs to this site.
+	 *
 	 * @param mixed $value Raw URL.
 	 * @return string|\WP_Error
 	 */
 	public static function sanitize_url( $value ) {
 		$url = is_string( $value ) ? trim( $value ) : '';
-		if ( '' === $url ) {
+		if ( '' === $url || ! self::is_absolute_http_url( $url ) ) {
 			return new \WP_Error( 'url_check_invalid_url', __( 'Enter an absolute http or https URL.', 'updatebee' ) );
 		}
 
 		$valid = wp_http_validate_url( $url );
 		if ( ! is_string( $valid ) || '' === $valid ) {
-			return new \WP_Error( 'url_check_invalid_url', __( 'Enter an absolute http or https URL.', 'updatebee' ) );
+			return new \WP_Error(
+				'url_check_invalid_url',
+				__( 'That URL is invalid. It must be a URL for this site, not another site.', 'updatebee' )
+			);
 		}
 
 		return $valid;
+	}
+
+	/**
+	 * Whether a URL is absolute http or https and has a host.
+	 *
+	 * @param string $url Trimmed URL.
+	 * @return bool
+	 */
+	private static function is_absolute_http_url( string $url ): bool {
+		$parsed = wp_parse_url( $url );
+		if ( ! is_array( $parsed ) || empty( $parsed['host'] ) || empty( $parsed['scheme'] ) ) {
+			return false;
+		}
+
+		$scheme = strtolower( (string) $parsed['scheme'] );
+
+		return 'http' === $scheme || 'https' === $scheme;
 	}
 
 	/**
