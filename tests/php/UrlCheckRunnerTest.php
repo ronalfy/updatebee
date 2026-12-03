@@ -578,6 +578,7 @@ class UrlCheckRunnerTest extends TestCase {
 	public function test_bulk_baseline_runs_on_update_php_only(): void {
 		$this->add_check();
 		$this->queue( $this->response( 200, 'ok' ) );
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The bulk hook reads the current admin page.
 		$GLOBALS['pagenow'] = 'plugins.php';
 

@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Success and failure recipients for URL checks.
  *
- * Stored apart from updatebee_options. Sending mail waits until a later phase.
+ * Stored apart from updatebee_options. Alerts sends this policy after a follow-up pass.
  */
 class Notices {
 

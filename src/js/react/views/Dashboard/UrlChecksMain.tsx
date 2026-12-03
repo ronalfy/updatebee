@@ -37,6 +37,10 @@ import {
 } from './url-check-types';
 
 const tableColumnStyles = {
+	url: {
+		width: '240px',
+		maxWidth: '320px',
+	},
 	label: {
 		width: '140px',
 		maxWidth: '180px',
@@ -514,7 +518,7 @@ const UrlChecksMain = () => {
 					<Card.Title>{ __( 'URL checks', 'updatebee' ) }</Card.Title>
 					<p className="description">
 						{ __(
-							'Each URL is fetched before maintenance mode starts and again after it clears. A new row starts enabled.',
+							'Each URL is fetched before maintenance mode starts and again after it clears. Results for the latest run show on Upcoming. A new row starts enabled.',
 							'updatebee'
 						) }
 					</p>
@@ -575,7 +579,7 @@ const UrlChecksMain = () => {
 							<p>
 								{ 0 === checks.length
 									? __(
-											'No URLs have been added yet.',
+											'No URLs have been added yet. Add one above to check it before and after each update.',
 											'updatebee'
 										)
 									: __(
