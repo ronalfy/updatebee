@@ -3,10 +3,116 @@
  */
 
 @use "confirm-dialog";
+@import "../../node_modules/@wordpress/dataviews/build-style/style.css";
 
 .updatebee-dashboard-main {
 	display: flex;
 	flex-direction: column;
 	gap: 24px;
 	padding-bottom: 48px;
+}
+
+.updatebee-dashboard-tabs-list {
+	margin-bottom: 8px;
+}
+
+.updatebee-dashboard-updates-tab,
+.updatebee-url-checks-tab {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+	padding-top: 8px;
+}
+
+.updatebee-url-checks-tab {
+	padding-bottom: 96px;
+}
+
+.updatebee-url-checks-tab .dataviews-wrapper {
+	margin-top: 8px;
+	padding: var(--wpds-dimension-padding-2xl) var(--wpds-dimension-padding-xl);
+}
+
+.updatebee-url-checks-card .description,
+.updatebee-url-check-notice-card .description {
+	margin: 8px 0 0;
+	color: #50575e;
+}
+
+.updatebee-url-checks-add {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 12px;
+	margin-top: 16px;
+
+	.components-base-control {
+		flex: 1 1 280px;
+		margin-bottom: 0;
+	}
+
+	+.description {
+		margin-top: 8px;
+	}
+}
+
+.updatebee-url-check-title {
+	display: inline-block;
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: #2271b1;
+	font: inherit;
+	line-height: inherit;
+	text-align: left;
+	cursor: pointer;
+
+	&:hover,
+	&:focus {
+		color: #135e96;
+		text-decoration: underline;
+	}
+}
+
+.updatebee-url-check-cell {
+	display: inline-block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	vertical-align: bottom;
+	white-space: nowrap;
+}
+
+.updatebee-url-check-drawer-portal {
+	--wp-ui-drawer-z-index: 100000;
+}
+
+.updatebee-url-check-drawer-fields,
+.updatebee-url-check-notice-content,
+.updatebee-url-check-notices {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.updatebee-url-check-inline-error {
+	margin: 0;
+	color: #b32d2e;
+}
+
+.updatebee-url-checks-footer {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	width: 100%;
+	container: dataviews-wrapper / inline-size;
+
+	.dataviews-footer {
+		box-sizing: border-box;
+		width: 100%;
+		background-color: #f6f7f7;
+		position: relative;
+		z-index: 1;
+	}
 }

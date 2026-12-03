@@ -7,6 +7,7 @@ type ConfirmDialogProps = {
 	message: string;
 	confirmLabel: string;
 	isDestructive?: boolean;
+	isBusy?: boolean;
 	onCancel: () => void;
 	onConfirm: () => void;
 };
@@ -18,6 +19,7 @@ const ConfirmDialog = ( props: ConfirmDialogProps ) => {
 		message,
 		confirmLabel,
 		isDestructive = false,
+		isBusy = false,
 		onCancel,
 		onConfirm,
 	} = props;
@@ -26,20 +28,33 @@ const ConfirmDialog = ( props: ConfirmDialogProps ) => {
 		return null;
 	}
 
+	const handleClose = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		onCancel();
+	};
+
 	return (
 		<Modal
 			title={ title }
-			onRequestClose={ onCancel }
+			onRequestClose={ handleClose }
 			shouldCloseOnClickOutside={ false }
 		>
 			<p>{ message }</p>
 			<div className="updatebee-confirm-dialog__actions">
-				<Button variant="secondary" onClick={ onCancel }>
+				<Button
+					variant="secondary"
+					disabled={ isBusy }
+					onClick={ handleClose }
+				>
 					{ __( 'Cancel', 'updatebee' ) }
 				</Button>
 				<Button
 					variant="primary"
 					isDestructive={ isDestructive }
+					disabled={ isBusy }
 					onClick={ onConfirm }
 				>
 					{ confirmLabel }
