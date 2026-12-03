@@ -272,6 +272,80 @@ class TableUrlChecksTest extends TestCase {
 	}
 
 	/**
+	 * A percent-encoded phrase is stored as entered.
+	 */
+	public function test_update_settings_keeps_percent_encoding_in_a_phrase(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'required_phrase' => 'hello%20world',
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( 'hello%20world', $saved['required_phrase'] );
+		$this->assertSame( 'hello%20world', $wpdb->updated['required_phrase'] );
+	}
+
+	/**
+	 * A case variant is not an exact duplicate. The lookup compares the URL bytes.
+	 */
+	public function test_case_variant_url_is_allowed(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$saved = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'url' => 'https://example.com/Health',
+			)
+		);
+
+		$this->assertIsArray( $saved );
+		$this->assertSame( 'https://example.com/Health', $saved['url'] );
+		$this->assertStringContainsString( 'BINARY', $wpdb->last_url_query );
+		$this->assertStringContainsString( 'LIMIT 1', $wpdb->last_url_query );
+		$this->assertStringContainsString( '`id` !=', $wpdb->last_url_query );
+	}
+
+	/**
+	 * Deleting a row takes the list lock. An edit of a missing row is not found.
+	 */
+	public function test_delete_uses_the_list_lock_and_a_missing_edit_is_not_found(): void {
+		$wpdb        = $this->create_wpdb();
+		$wpdb->by_id = $this->existing_row();
+		$this->set_wpdb( $wpdb );
+
+		$this->assertTrue( Table_Url_Checks::delete_check( 7 ) );
+		$this->assertNotEmpty( $wpdb->queries );
+		$this->assertStringContainsString( 'GET_LOCK', $wpdb->queries[0] );
+
+		$unchanged = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'required_phrase' => 'ok',
+			)
+		);
+		$this->assertIsArray( $unchanged );
+		$this->assertSame( 'ok', $unchanged['required_phrase'] );
+
+		$wpdb->by_id = null;
+		$missing     = Table_Url_Checks::update_settings(
+			7,
+			array(
+				'required_phrase' => 'ok',
+			)
+		);
+		$this->assertInstanceOf( \WP_Error::class, $missing );
+		$this->assertSame( 'url_check_not_found', $missing->get_error_code() );
+	}
+
+	/**
 	 * A percent-encoded selector is stored as entered.
 	 */
 	public function test_update_settings_keeps_percent_encoding_in_a_selector(): void {
@@ -430,6 +504,20 @@ class TableUrlChecksTest extends TestCase {
 			public $duplicate_id = null;
 
 			/**
+			 * Queries seen by get_var, in order.
+			 *
+			 * @var array<int, string>
+			 */
+			public $queries = array();
+
+			/**
+			 * Latest URL lookup.
+			 *
+			 * @var string
+			 */
+			public $last_url_query = '';
+
+			/**
 			 * Row returned for an id lookup.
 			 *
 			 * @var array<string, mixed>|null
@@ -489,6 +577,13 @@ class TableUrlChecksTest extends TestCase {
 			 * @return string|null
 			 */
 			public function get_var( $query ) {
+				if ( is_string( $query ) ) {
+					$this->queries[] = $query;
+					if ( str_contains( $query, 'BINARY' ) ) {
+						$this->last_url_query = $query;
+					}
+				}
+
 				if ( is_string( $query ) && str_contains( $query, 'COUNT' ) ) {
 					return (string) $this->count;
 				}

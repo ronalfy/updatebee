@@ -59,10 +59,16 @@ class Alerts {
 	/**
 	 * Load the stored rows for a run and send whatever the cards allow.
 	 *
-	 * @param string $batch_id Version 4 UUID.
+	 * @param string                           $batch_id Version 4 UUID.
+	 * @param array<int, array<string, mixed>> $extra    Rows that could not be stored.
 	 */
-	public static function send_for_batch( string $batch_id ): void {
-		self::send( Table_Url_Check_Results::rows_for_batch( $batch_id ) );
+	public static function send_for_batch( string $batch_id, array $extra = array() ): void {
+		$rows = Table_Url_Check_Results::rows_for_batch( $batch_id );
+		if ( array() !== $extra ) {
+			$rows = array_merge( $rows, $extra );
+		}
+
+		self::send( $rows );
 	}
 
 	/**
@@ -134,23 +140,50 @@ class Alerts {
 		}
 
 		if ( array() !== $recipients ) {
-			self::send_email( $side, $rows, $recipients );
+			self::try_delivery(
+				static function () use ( $side, $rows, $recipients ) {
+					self::send_email( $side, $rows, $recipients );
+				}
+			);
 		}
 
 		if ( $slack && Slack_Webhook::is_configured() ) {
-			Slack_Webhook::post(
-				array(
-					'text' => self::chat_text( $side, $rows ),
-				)
+			self::try_delivery(
+				static function () use ( $side, $rows ) {
+					Slack_Webhook::post(
+						array(
+							'text' => self::chat_text( $side, $rows ),
+						)
+					);
+				}
 			);
 		}
 
 		if ( $discord && Discord_Webhook::is_configured() ) {
-			Discord_Webhook::post(
-				array(
-					'content' => self::chat_text( $side, $rows ),
-				)
+			self::try_delivery(
+				static function () use ( $side, $rows ) {
+					Discord_Webhook::post(
+						array(
+							'content' => self::chat_text( $side, $rows ),
+						)
+					);
+				}
 			);
+		}
+	}
+
+	/**
+	 * Run one notification channel without letting it stop the others.
+	 *
+	 * A mail or chat failure must not replace the update result or skip a later channel.
+	 *
+	 * @param callable $send Channel delivery.
+	 */
+	private static function try_delivery( callable $send ): void {
+		try {
+			$send();
+		} catch ( \Throwable $thrown ) {
+			unset( $thrown );
 		}
 	}
 

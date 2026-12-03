@@ -385,7 +385,7 @@ class Table_Url_Check_Results extends Tables {
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Plugin-owned table; name escaped with esc_sql.
 		$results = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT `url`, `label`, `required_phrase`, `css_selector`, `before_status`, `after_status`, `after_final_url`, `after_phrase_present`, `after_selector_present`, `after_error`, `outcome`, `final_url_changed` FROM `{$table_name}` WHERE `batch_id` = %s ORDER BY `id` ASC",
+				"SELECT `url`, `label`, `required_phrase`, `css_selector`, `before_status`, `after_status`, `after_final_url`, `after_phrase_present`, `after_selector_present`, `before_error`, `after_error`, `outcome`, `final_url_changed` FROM `{$table_name}` WHERE `batch_id` = %s ORDER BY `id` ASC",
 				$batch_id
 			),
 			ARRAY_A
@@ -419,7 +419,7 @@ class Table_Url_Check_Results extends Tables {
 		}
 
 		$final_url = isset( $row['after_final_url'] ) && is_string( $row['after_final_url'] ) ? $row['after_final_url'] : '';
-		$error     = isset( $row['after_error'] ) && is_string( $row['after_error'] ) ? $row['after_error'] : '';
+		$error     = self::summary_error( $row );
 
 		return array(
 			'label'             => isset( $row['label'] ) ? (string) $row['label'] : '',
@@ -433,6 +433,34 @@ class Table_Url_Check_Results extends Tables {
 			'final_url_changed' => self::is_on( $row['final_url_changed'] ?? false ),
 			'error'             => $error,
 		);
+	}
+
+	/**
+	 * Error text for one summary.
+	 *
+	 * An empty follow-up error uses the baseline error. When both phases recorded
+	 * an error, each one is labeled.
+	 *
+	 * @param array<string, mixed> $row Result row or the compact select.
+	 * @return string
+	 */
+	private static function summary_error( array $row ): string {
+		$before = isset( $row['before_error'] ) && is_string( $row['before_error'] ) ? $row['before_error'] : '';
+		$after  = isset( $row['after_error'] ) && is_string( $row['after_error'] ) ? $row['after_error'] : '';
+		if ( '' !== $before && '' !== $after ) {
+			return sprintf(
+				/* translators: 1: error recorded before the update, 2: error recorded after the update. */
+				__( 'Before: %1$s After: %2$s', 'updatebee' ),
+				$before,
+				$after
+			);
+		}
+
+		if ( '' !== $after ) {
+			return $after;
+		}
+
+		return $before;
 	}
 
 	/**

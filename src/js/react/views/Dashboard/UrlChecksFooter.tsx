@@ -9,15 +9,23 @@ import type { SnackbarState } from '../Tools/ToolsFooter';
 type UrlChecksFooterProps = {
 	snackbar: SnackbarState;
 	onSnackbarClose: () => void;
+	visible: boolean;
 };
 
 /**
  * Sticky footer for the URL checks table.
  *
- * @param props Snackbar state.
+ * The fill stays off the Automatic updates tab, the same way the save bar
+ * stays off this tab.
+ *
+ * @param props Snackbar state and whether the checks tab is active.
  */
 const UrlChecksFooter = ( props: UrlChecksFooterProps ) => {
-	const { snackbar, onSnackbarClose } = props;
+	const { snackbar, onSnackbarClose, visible } = props;
+
+	if ( ! visible ) {
+		return null;
+	}
 
 	return (
 		<Fill name="updatebeeFooter">

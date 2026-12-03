@@ -489,17 +489,10 @@ class Table_Url_Checks extends Tables {
 		}
 
 		$phrase = array_key_exists( 'required_phrase', $settings )
-			? self::sanitize_limited_text( $settings['required_phrase'], self::MAX_PHRASE_LENGTH )
+			? self::sanitize_phrase( $settings['required_phrase'] )
 			: (string) $existing['required_phrase'];
 		if ( is_wp_error( $phrase ) ) {
-			return new \WP_Error(
-				'url_check_phrase',
-				sprintf(
-					/* translators: %d: maximum characters. */
-					__( 'Required phrase must be %d characters or fewer.', 'updatebee' ),
-					self::MAX_PHRASE_LENGTH
-				)
-			);
+			return $phrase;
 		}
 
 		$selector = array_key_exists( 'css_selector', $settings )
@@ -546,21 +539,27 @@ class Table_Url_Checks extends Tables {
 	 * @return bool True when a row was deleted.
 	 */
 	public static function delete_check( int $id ): bool {
-		global $wpdb;
+		$deleted = self::with_list_lock(
+			static function () use ( $id ) {
+				global $wpdb;
 
-		$existing = self::find( $id );
-		if ( null === $existing || ! is_object( $wpdb ) ) {
-			return false;
-		}
+				$existing = self::find( $id );
+				if ( null === $existing || ! is_object( $wpdb ) ) {
+					return false;
+				}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; writes are not cached.
-		$deleted = $wpdb->delete(
-			static::get_table_name(),
-			array( 'id' => (int) $existing['id'] ),
-			array( '%d' )
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; writes are not cached.
+				$removed = $wpdb->delete(
+					static::get_table_name(),
+					array( 'id' => (int) $existing['id'] ),
+					array( '%d' )
+				);
+
+				return false !== $removed && $removed > 0;
+			}
 		);
 
-		return false !== $deleted && $deleted > 0;
+		return true === $deleted;
 	}
 
 	/**
@@ -665,6 +664,49 @@ class Table_Url_Checks extends Tables {
 		$text = is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
 		if ( self::text_length( $text ) > $limit ) {
 			return new \WP_Error( 'url_check_too_long', __( 'That value is too long.', 'updatebee' ) );
+		}
+
+		return $text;
+	}
+
+	/**
+	 * Keep a required phrase, including literal characters such as %20.
+	 *
+	 * Encoding and length are checked. Characters are not removed. The checks
+	 * table escapes the stored phrase when it renders it.
+	 *
+	 * @param mixed $value Raw phrase.
+	 * @return string|\WP_Error
+	 */
+	private static function sanitize_phrase( $value ) {
+		$text = is_scalar( $value ) ? trim( (string) $value ) : '';
+		if ( '' === $text ) {
+			return '';
+		}
+
+		if ( ! preg_match( '//u', $text ) ) {
+			return new \WP_Error(
+				'url_check_phrase',
+				__( 'Enter a valid phrase.', 'updatebee' )
+			);
+		}
+
+		if ( preg_match( '/[[:cntrl:]]/', $text ) || str_contains( $text, '<' ) ) {
+			return new \WP_Error(
+				'url_check_phrase',
+				__( 'Enter a phrase without HTML or control characters.', 'updatebee' )
+			);
+		}
+
+		if ( self::text_length( $text ) > self::MAX_PHRASE_LENGTH ) {
+			return new \WP_Error(
+				'url_check_phrase',
+				sprintf(
+					/* translators: %d: maximum characters. */
+					__( 'Required phrase must be %d characters or fewer.', 'updatebee' ),
+					self::MAX_PHRASE_LENGTH
+				)
+			);
 		}
 
 		return $text;
@@ -805,7 +847,7 @@ class Table_Url_Checks extends Tables {
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Plugin-owned table; name escaped with esc_sql.
 		$found = $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT `id` FROM `{$table_name}` WHERE `url` = %s AND `id` != %d LIMIT 1",
+				"SELECT `id` FROM `{$table_name}` WHERE BINARY `url` = %s AND `id` != %d LIMIT 1",
 				$url,
 				$exclude_id
 			)

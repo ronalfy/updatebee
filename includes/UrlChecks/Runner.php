@@ -100,6 +100,13 @@ class Runner {
 	private static $request_deadline = null;
 
 	/**
+	 * URLs whose result row could not be stored.
+	 *
+	 * @var array<int, array<string, mixed>>
+	 */
+	private static $unrecorded = array();
+
+	/**
 	 * Batch ids whose baseline pass already ran.
 	 *
 	 * @var array<string, bool>
@@ -136,6 +143,8 @@ class Runner {
 		add_action( 'admin_action_do-core-upgrade', array( self::class, 'capture_core_baseline' ), 0 );
 		add_action( 'admin_action_do-core-reinstall', array( self::class, 'capture_core_baseline' ), 0 );
 		add_action( 'requests-requests.before_redirect', array( self::class, 'limit_redirect_hop' ), 0, 4 );
+		add_action( 'requests-request.progress', array( self::class, 'limit_request_progress' ), 0, 3 );
+		add_action( 'http_api_curl', array( self::class, 'limit_curl_transfer' ), 0, 3 );
 	}
 
 	/**
@@ -156,6 +165,7 @@ class Runner {
 		self::$manual_batch_id  = null;
 		self::$baselined        = array();
 		self::$followed_up      = array();
+		self::$unrecorded       = array();
 		self::$clock            = null;
 		self::$request_deadline = null;
 	}
@@ -191,7 +201,14 @@ class Runner {
 
 		$elapsed = 0.0;
 		foreach ( $checks as $check ) {
-			Table_Url_Check_Results::insert_baseline( $batch_id, $check, self::fetch_one( $check, $elapsed ) );
+			$snapshot = self::fetch_one( $check, $elapsed );
+			$saved    = Table_Url_Check_Results::insert_baseline( $batch_id, $check, $snapshot );
+			if ( 0 === $saved ) {
+				$saved = Table_Url_Check_Results::insert_baseline( $batch_id, $check, $snapshot );
+			}
+			if ( 0 === $saved ) {
+				self::note_unrecorded( $check );
+			}
 		}
 	}
 
@@ -217,10 +234,17 @@ class Runner {
 			$after   = self::fetch_one( $row, $elapsed );
 			$outcome = self::pair_outcome( $before, $after, $row );
 			$changed = self::final_urls_differ( $before, $after );
-			self::store_follow_up( (int) $row['id'], $after, $outcome, $changed );
+			self::store_follow_up( (int) $row['id'], $after, $outcome, $changed, $row );
 		}
 
-		Alerts::send_for_batch( $batch_id );
+		try {
+			Alerts::send_for_batch( $batch_id, self::$unrecorded );
+		} catch ( \Throwable $thrown ) {
+			// Delivery cannot replace the update result or skip the finished-run write.
+			unset( $thrown );
+		} finally {
+			self::$unrecorded = array();
+		}
 	}
 
 	/**
@@ -233,23 +257,45 @@ class Runner {
 	 * @param array<string, mixed> $after   Follow-up fetch.
 	 * @param string               $outcome Pair outcome.
 	 * @param bool                 $changed Whether the final URL changed.
+	 * @param array<string, mixed> $source  Stored row, used when the save cannot be recorded.
 	 */
-	private static function store_follow_up( int $id, array $after, string $outcome, bool $changed ): void {
+	private static function store_follow_up( int $id, array $after, string $outcome, bool $changed, array $source ): void {
 		$saved = false;
 		for ( $attempt = 0; $attempt < 2 && ! $saved; $attempt++ ) {
 			$saved = Table_Url_Check_Results::save_follow_up( $id, $after, $outcome, $changed );
 		}
 
-		if ( ! $saved ) {
-			Table_Url_Check_Results::save_follow_up( $id, self::failed( self::ERROR_SAVE ), 'incomplete', false );
+		if ( $saved ) {
+			return;
 		}
+
+		$recorded = Table_Url_Check_Results::save_follow_up( $id, self::failed( self::ERROR_SAVE ), 'incomplete', false );
+		if ( ! $recorded ) {
+			self::note_unrecorded( $source );
+		}
+	}
+
+	/**
+	 * Remember a URL whose result row could not be written.
+	 *
+	 * The follow-up report includes this row. Nothing else is written to the result table.
+	 *
+	 * @param array<string, mixed> $check Check or stored row.
+	 */
+	private static function note_unrecorded( array $check ): void {
+		self::$unrecorded[] = array(
+			'label'       => isset( $check['label'] ) ? (string) $check['label'] : '',
+			'url'         => isset( $check['url'] ) ? (string) $check['url'] : '',
+			'outcome'     => 'incomplete',
+			'after_error' => self::ERROR_SAVE,
+		);
 	}
 
 	/**
 	 * Baseline for an authorized single-plugin AJAX update.
 	 */
 	public static function capture_ajax_plugin_baseline(): void {
-		if ( ! self::request_is_authorized( 'update_plugins', 'updates' ) ) {
+		if ( ! self::request_is_authorized( 'update_plugins', 'updates', true ) ) {
 			return;
 		}
 
@@ -260,7 +306,7 @@ class Runner {
 	 * Baseline for an authorized single-theme AJAX update.
 	 */
 	public static function capture_ajax_theme_baseline(): void {
-		if ( ! self::request_is_authorized( 'update_themes', 'updates' ) ) {
+		if ( ! self::request_is_authorized( 'update_themes', 'updates', true ) ) {
 			return;
 		}
 
@@ -348,6 +394,26 @@ class Runner {
 	}
 
 	/**
+	 * Baseline for a manual run that already chose its UUID.
+	 *
+	 * The id is stored for the shutdown follow-up. This does not generate another one.
+	 *
+	 * @param string $batch_id Version 4 UUID already chosen for this run.
+	 */
+	public static function capture_manual_baseline_for( string $batch_id ): void {
+		if ( is_string( self::$manual_batch_id ) && '' !== self::$manual_batch_id ) {
+			return;
+		}
+
+		if ( ! self::is_batch( $batch_id ) || array() === Table_Url_Checks::enabled_checks() ) {
+			return;
+		}
+
+		self::$manual_batch_id = $batch_id;
+		self::capture_baseline( $batch_id );
+	}
+
+	/**
 	 * Baseline for a bulk update on update.php, before the upgrader is constructed.
 	 *
 	 * The plugins screen uses the same action name to render an iframe. That request is not the update.
@@ -407,16 +473,24 @@ class Runner {
 	 *
 	 * @param string $capability   Capability required for the update.
 	 * @param string $nonce_action Action name bound to the nonce.
+	 * @param bool   $ajax         Whether this is an admin-ajax update. Those read _ajax_nonce first.
 	 * @return bool
 	 */
-	private static function request_is_authorized( string $capability, string $nonce_action ): bool {
+	private static function request_is_authorized( string $capability, string $nonce_action, bool $ajax = false ): bool {
 		if ( ! function_exists( 'current_user_can' ) || ! current_user_can( $capability ) ) {
 			return false;
 		}
 
-		$nonce = self::request_text( '_wpnonce' );
-		if ( '' === $nonce ) {
+		if ( $ajax ) {
 			$nonce = self::request_text( '_ajax_nonce' );
+			if ( '' === $nonce ) {
+				$nonce = self::request_text( '_wpnonce' );
+			}
+		} else {
+			$nonce = self::request_text( '_wpnonce' );
+			if ( '' === $nonce ) {
+				$nonce = self::request_text( '_ajax_nonce' );
+			}
 		}
 
 		if ( '' === $nonce || ! function_exists( 'wp_verify_nonce' ) ) {
@@ -480,6 +554,88 @@ class Runner {
 	}
 
 	/**
+	 * Stop a URL-check read that passes its deadline or its body cap.
+	 *
+	 * The streams transport treats the timeout option as an inactivity timer, so
+	 * this callback is the end-to-end deadline for connection, reads, and redirects.
+	 * It also stops the read when the body passes the cap, before the body is evaluated.
+	 *
+	 * @param mixed $block Chunk just read.
+	 * @param mixed $size  Bytes already read before this chunk.
+	 * @param mixed $limit Transport byte cap. Unused.
+	 * @throws \WpOrg\Requests\Exception When the deadline or the body cap is passed.
+	 * @throws \RuntimeException When that exception class is unavailable.
+	 */
+	public static function limit_request_progress( $block, $size, $limit ): void {
+		unset( $limit );
+
+		if ( ! is_float( self::$request_deadline ) ) {
+			return;
+		}
+
+		if ( self::now() > self::$request_deadline ) {
+			self::stop_request( self::ERROR_TIMEOUT );
+		}
+
+		$read = ( is_numeric( $size ) ? (int) $size : 0 ) + ( is_string( $block ) ? strlen( $block ) : 0 );
+		if ( $read > self::BODY_LIMIT ) {
+			self::stop_request( self::ERROR_TRUNCATED );
+		}
+	}
+
+	/**
+	 * Give cURL the same deadline and require an identity body.
+	 *
+	 * The cURL total timer covers the transfer. Identity encoding keeps the write
+	 * callback's byte count equal to the body that will be evaluated.
+	 *
+	 * @param mixed $handle  cURL handle.
+	 * @param mixed $request WordPress request arguments. Unused.
+	 * @param mixed $url     Requested URL. Unused.
+	 */
+	public static function limit_curl_transfer( $handle, $request, $url ): void {
+		unset( $request, $url );
+
+		if ( ! is_float( self::$request_deadline ) ) {
+			return;
+		}
+
+		if ( ! is_resource( $handle ) && ! ( $handle instanceof \CurlHandle ) ) {
+			return;
+		}
+
+		$remaining = max( 0.001, self::$request_deadline - self::now() );
+		if ( defined( 'CURLOPT_TIMEOUT_MS' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- The URL-check request needs one total deadline.
+			curl_setopt( $handle, CURLOPT_TIMEOUT_MS, max( 1, (int) round( $remaining * 1000 ) ) );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Same deadline, for cURL builds that ignore the millisecond timer.
+		curl_setopt( $handle, CURLOPT_TIMEOUT, max( 1, (int) ceil( $remaining ) ) );
+		if ( defined( 'CURLOPT_ENCODING' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- Keep the capped bytes equal to the decoded body.
+			curl_setopt( $handle, CURLOPT_ENCODING, 'identity' );
+		}
+	}
+
+	/**
+	 * Stop the current URL-check request.
+	 *
+	 * @param string $code Fixed error code.
+	 * @throws \WpOrg\Requests\Exception When the Requests exception is available.
+	 * @throws \RuntimeException When it is not.
+	 */
+	private static function stop_request( string $code ): void {
+		if ( class_exists( \WpOrg\Requests\Exception::class ) ) {
+			$type = self::ERROR_TIMEOUT === $code ? 'timeout' : 'response_too_large';
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception message is a fixed error code, not output.
+			throw new \WpOrg\Requests\Exception( $code, $type );
+		}
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception message is a fixed error code, not output.
+		throw new \RuntimeException( $code );
+	}
+
+	/**
 	 * Arguments for one public fetch.
 	 *
 	 * The URL is requested unchanged. A cache-busting query argument would
@@ -495,8 +651,9 @@ class Runner {
 			'redirection'         => self::MAX_REDIRECTS,
 			'limit_response_size' => self::BODY_LIMIT,
 			'headers'             => array(
-				'Cache-Control' => 'no-cache',
-				'Pragma'        => 'no-cache',
+				'Cache-Control'   => 'no-cache',
+				'Pragma'          => 'no-cache',
+				'Accept-Encoding' => 'identity',
 			),
 		);
 	}
@@ -549,6 +706,16 @@ class Runner {
 			return self::failed(
 				self::ERROR_EMPTY,
 				array(
+					'final_url' => $final_url,
+				)
+			);
+		}
+
+		if ( ! self::content_length_counts_body( $response ) ) {
+			return self::failed(
+				self::ERROR_TRUNCATED,
+				array(
+					'status'    => $status,
 					'final_url' => $final_url,
 				)
 			);
@@ -633,6 +800,9 @@ class Runner {
 
 			if ( true === $selector_found && self::switch_is_on( $config['exact_selected_text'] ?? false ) ) {
 				$extracted = Selector::text( $body, $selector );
+				if ( null === $extracted ) {
+					$unreadable = true;
+				}
 			}
 		}
 

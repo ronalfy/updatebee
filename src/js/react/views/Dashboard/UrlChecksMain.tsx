@@ -111,6 +111,7 @@ type UrlChecksDataViewsProps = {
 	searchLabel: string;
 	snackbar: SnackbarState;
 	onSnackbarClose: () => void;
+	visible: boolean;
 };
 
 const displayText = ( value: string ): string => {
@@ -132,7 +133,7 @@ const toRow = ( item: UrlCheck ): UrlCheckRow => ( {
 } );
 
 const UrlChecksDataViews = ( props: UrlChecksDataViewsProps ) => {
-	const { searchLabel, snackbar, onSnackbarClose } = props;
+	const { searchLabel, snackbar, onSnackbarClose, visible } = props;
 
 	return (
 		<>
@@ -159,6 +160,7 @@ const UrlChecksDataViews = ( props: UrlChecksDataViewsProps ) => {
 			<UrlChecksFooter
 				snackbar={ snackbar }
 				onSnackbarClose={ onSnackbarClose }
+				visible={ visible }
 			/>
 		</>
 	);
@@ -166,8 +168,12 @@ const UrlChecksDataViews = ( props: UrlChecksDataViewsProps ) => {
 
 /**
  * URL list, gear drawer, and notice cards.
+ *
+ * @param props         Whether the checks tab is the one on screen.
+ * @param props.visible
  */
-const UrlChecksMain = () => {
+const UrlChecksMain = ( props: { visible: boolean } ) => {
+	const { visible } = props;
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
 	const [ isBusy, setIsBusy ] = useState( false );
@@ -592,6 +598,7 @@ const UrlChecksMain = () => {
 						<UrlChecksDataViews
 							searchLabel={ searchLabel }
 							snackbar={ snackbar }
+							visible={ visible }
 							onSnackbarClose={ () =>
 								setSnackbar( ( current ) => ( {
 									...current,

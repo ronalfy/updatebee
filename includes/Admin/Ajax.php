@@ -43,6 +43,7 @@ use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
+use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
 /**
  * Class Ajax.
@@ -2245,6 +2246,8 @@ class Ajax {
 				wp_update_plugins();
 
 				$upgrade = static function () use ( $file ) {
+					// The endpoint already checked the capability and nonce. Capture before maintenance mode.
+					Url_Check_Runner::capture_manual_baseline();
 					$skin     = new \WP_Ajax_Upgrader_Skin();
 					$upgrader = new \Plugin_Upgrader( $skin );
 
@@ -2285,6 +2288,8 @@ class Ajax {
 				wp_update_themes();
 
 				$upgrade = static function () use ( $stylesheet ) {
+					// The endpoint already checked the capability and nonce. Capture before maintenance mode.
+					Url_Check_Runner::capture_manual_baseline();
 					$skin     = new \WP_Ajax_Upgrader_Skin();
 					$upgrader = new \Theme_Upgrader( $skin );
 

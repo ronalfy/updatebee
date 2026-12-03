@@ -87,7 +87,7 @@ const Dashboard = () => {
 					<UpdatesTab showFooter={ 'updates' === activeTab } />
 				</Tabs.Panel>
 				<Tabs.Panel value="checks" keepMounted>
-					<UrlChecksMain />
+					<UrlChecksMain visible={ 'checks' === activeTab } />
 				</Tabs.Panel>
 			</Tabs.Root>
 		</div>

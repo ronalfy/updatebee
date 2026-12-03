@@ -136,8 +136,9 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertSame( Runner::BODY_LIMIT, $this->calls[0][1]['limit_response_size'] );
 		$this->assertSame(
 			array(
-				'Cache-Control' => 'no-cache',
-				'Pragma'        => 'no-cache',
+				'Cache-Control'   => 'no-cache',
+				'Pragma'          => 'no-cache',
+				'Accept-Encoding' => 'identity',
 			),
 			$this->calls[0][1]['headers']
 		);
@@ -305,7 +306,7 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertTrue( $row['exact_body'] );
 		$this->assertTrue( $row['exact_selected_text'] );
 		$this->assertSame( hash( 'sha256', $body ), $row['before_body_hash'] );
-		$this->assertSame( 'PREFIX-card-SUFFIX', $row['before_extracted_text'] );
+		$this->assertSame( $this->selected_text_digest( 'PREFIX-card-SUFFIX' ), $row['before_extracted_text'] );
 		$this->assertSame( 'healthy', $row['outcome'] );
 		$this->assertStringNotContainsString( '<div', (string) wp_json_encode( $row ) );
 	}
@@ -378,8 +379,8 @@ class UrlCheckRunnerTest extends TestCase {
 
 		$changed = $this->run_pair();
 		$this->assertSame( 'regressed', $changed['outcome'] );
-		$this->assertSame( 'Card', $changed['before_extracted_text'] );
-		$this->assertSame( 'Note', $changed['after_extracted_text'] );
+		$this->assertSame( $this->selected_text_digest( 'Card' ), $changed['before_extracted_text'] );
+		$this->assertSame( $this->selected_text_digest( 'Note' ), $changed['after_extracted_text'] );
 
 		Runner::reset_request_state();
 		$this->wpdb->rows                             = array();
@@ -467,9 +468,9 @@ class UrlCheckRunnerTest extends TestCase {
 	}
 
 	/**
-	 * A decoded body is not cut off because the compressed Content-Length is larger.
+	 * An encoded body is not evaluated. Decompression can expand it past the cap.
 	 */
-	public function test_encoded_body_ignores_the_compressed_content_length(): void {
+	public function test_encoded_body_is_not_evaluated(): void {
 		$this->add_check( array( 'required_phrase' => 'recipe' ) );
 		$headers = array(
 			'Content-Encoding' => 'gzip',
@@ -480,9 +481,9 @@ class UrlCheckRunnerTest extends TestCase {
 
 		$row = $this->run_pair();
 
-		$this->assertSame( 'healthy', $row['outcome'] );
-		$this->assertTrue( $row['before_phrase_present'] );
-		$this->assertNull( $row['before_error'] );
+		$this->assertSame( 'incomplete', $row['outcome'] );
+		$this->assertSame( Runner::ERROR_TRUNCATED, $row['before_error'] );
+		$this->assertNull( $row['before_phrase_present'] );
 	}
 
 	/**
@@ -578,13 +579,15 @@ class UrlCheckRunnerTest extends TestCase {
 	public function test_bulk_baseline_runs_on_update_php_only(): void {
 		$this->add_check();
 		$this->queue( $this->response( 200, 'ok' ) );
-		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
+		$this->allow_update( 'update_plugins', 'bulk-update-plugins' );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The bulk hook reads the current admin page.
 		$GLOBALS['pagenow'] = 'plugins.php';
 
 		Runner::capture_bulk_baseline();
 		$this->assertSame( array(), $this->calls );
 
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
+		unset( $_REQUEST['_wpnonce'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The bulk hook reads the current admin page.
 		$GLOBALS['pagenow'] = 'update.php';
 		Runner::capture_bulk_baseline();
@@ -679,6 +682,81 @@ class UrlCheckRunnerTest extends TestCase {
 	}
 
 	/**
+	 * A baseline that cannot be stored is fetched once, inserted twice, then reported.
+	 */
+	public function test_failed_baseline_insert_is_reported_without_a_third_write(): void {
+		$mail = array();
+		$this->stub_failure_mail( $mail );
+		$this->add_check(
+			array(
+				'label' => 'Home',
+				'url'   => 'https://example.com/home',
+			)
+		);
+		$this->queue( $this->response( 200, 'ok' ) );
+		$this->wpdb->fail_inserts = 2;
+
+		Runner::capture_baseline( self::BATCH_ID );
+		Runner::capture_follow_up( self::BATCH_ID );
+
+		$this->assertCount( 1, $this->calls );
+		$this->assertSame( 2, $this->wpdb->inserts );
+		$this->assertSame( array(), $this->wpdb->rows );
+		$this->assertNotEmpty( $mail );
+		$this->assertStringContainsString( 'https://example.com/home', $mail[0] );
+		$this->assertStringContainsString( Runner::ERROR_SAVE, $mail[0] );
+	}
+
+	/**
+	 * A follow-up that cannot record its save error does not write the result table again.
+	 */
+	public function test_failed_follow_up_save_is_not_written_again(): void {
+		$mail = array();
+		$this->stub_failure_mail( $mail );
+		$this->add_check(
+			array(
+				'label' => 'Home',
+				'url'   => 'https://example.com/home',
+			)
+		);
+		$this->queue( $this->response( 200, 'before' ) );
+		$this->queue( $this->response( 200, 'after' ) );
+		$this->wpdb->fail_updates = 3;
+
+		$row = $this->run_pair();
+
+		$this->assertSame( 3, $this->wpdb->updates );
+		$this->assertSame( 'incomplete', $row['outcome'] );
+		$this->assertNull( $row['after_error'] );
+		$this->assertNotEmpty( $mail );
+		$this->assertStringContainsString( Runner::ERROR_SAVE, $mail[0] );
+	}
+
+	/**
+	 * An AJAX update trusts _ajax_nonce when both nonce fields are present.
+	 */
+	public function test_ajax_baseline_reads_the_ajax_nonce_first(): void {
+		$this->add_check();
+		$this->queue( $this->response( 200, 'ok' ) );
+		$_REQUEST['_wpnonce']    = 'form-nonce';
+		$_REQUEST['_ajax_nonce'] = 'ajax-nonce';
+		MonkeyFunctions\when( 'current_user_can' )->alias(
+			static function ( $cap ) {
+				return 'update_plugins' === $cap;
+			}
+		);
+		MonkeyFunctions\when( 'wp_verify_nonce' )->alias(
+			static function ( $nonce, $action ) {
+				return 'ajax-nonce' === $nonce && 'updates' === $action ? 1 : false;
+			}
+		);
+
+		Runner::capture_ajax_plugin_baseline();
+
+		$this->assertCount( 1, $this->calls );
+	}
+
+	/**
 	 * Following up one batch does not fetch or change another unfinished batch.
 	 */
 	public function test_follow_up_does_not_touch_another_batch(): void {
@@ -728,6 +806,8 @@ class UrlCheckRunnerTest extends TestCase {
 				array( 'admin_action_do-core-upgrade', 0 ),
 				array( 'admin_action_do-core-reinstall', 0 ),
 				array( 'requests-requests.before_redirect', 0 ),
+				array( 'requests-request.progress', 0 ),
+				array( 'http_api_curl', 0 ),
 			),
 			$added
 		);
@@ -746,10 +826,18 @@ class UrlCheckRunnerTest extends TestCase {
 		$this->assertTrue( Selector::matches( $html, 'p > span' ) );
 		$this->assertTrue( Selector::matches( $html, 'a[href*="recipe"]' ) );
 		$this->assertTrue( Selector::matches( $html, '.missing, .other' ) );
-		$this->assertSame( 'Soup', Selector::text( $html, '.name' ) );
+		$this->assertSame( $this->selected_text_digest( 'Soup' ), Selector::text( $html, '.name' ) );
 		$this->assertNull( Selector::matches( $html, ':not(.recipe)' ) );
-		$this->assertSame( "Soup\nLink", Selector::text( $html, 'a, span' ) );
-		$this->assertSame( 'Link', Selector::text( $html, 'p ~ a' ) );
+		$this->assertSame( $this->selected_text_digest( 'Soup', 'Link' ), Selector::text( $html, 'a, span' ) );
+		$this->assertNotSame( $this->selected_text_digest( "Soup\nLink" ), Selector::text( $html, 'a, span' ) );
+		$this->assertSame( $this->selected_text_digest( 'Link' ), Selector::text( $html, 'p ~ a' ) );
+		$this->assertTrue( Selector::matches( '<input type="TEXT" />', 'input[type="text"]' ) );
+		$this->assertFalse( Selector::matches( '<div data-kind="TEXT">x</div>', 'div[data-kind="text"]' ) );
+		$this->assertTrue( Selector::matches( '<div data-kind="TEXT">x</div>', 'div[data-kind="TEXT"]' ) );
+		$this->assertTrue( Selector::matches( '<div class="recipe"><span class="name">x</span></div>', ".recipe\x0C.name" ) );
+		$this->assertTrue( Selector::matches( '<div class="a b">x</div>', '.a' ) );
+		$this->assertFalse( Selector::matches( '<div class="a' . "\x0B" . 'b">x</div>', '.a' ) );
+		$this->assertTrue( Selector::matches( '<div class="' . "a\u{00A0}b" . '">x</div>', '.a' . "\u{00A0}" . 'b' ) );
 		$this->assertFalse( Selector::matches( $html, 'a ~ p' ) );
 		$this->assertNull( Selector::matches( $html, '.recipe,' ) );
 		$this->assertTrue( Selector::matches( $html, '.recipe, .other' ) );
@@ -880,6 +968,50 @@ class UrlCheckRunnerTest extends TestCase {
 	}
 
 	/**
+	 * Digest of ordered selected-text values, matching Selector::text().
+	 *
+	 * @param string ...$parts Trimmed text of each matched element.
+	 * @return string
+	 */
+	private function selected_text_digest( string ...$parts ): string {
+		$hash = hash_init( 'sha256' );
+		foreach ( $parts as $part ) {
+			hash_update( $hash, pack( 'N', strlen( $part ) ) . $part );
+		}
+
+		return hash_final( $hash );
+	}
+
+	/**
+	 * Record the failure card so an unrecorded URL can be asserted.
+	 *
+	 * @param array<int, string> $mail Mail bodies, filled by reference.
+	 */
+	private function stub_failure_mail( array &$mail ): void {
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option, $fallback = false ) {
+				if ( 'updatebee_url_check_notices' === $option ) {
+					return array(
+						'failure_recipients' => array( 'ops@example.com' ),
+					);
+				}
+
+				return $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'esc_html' )->returnArg( 1 );
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		MonkeyFunctions\when( 'get_bloginfo' )->justReturn( 'Example' );
+		MonkeyFunctions\when( 'wp_mail' )->alias(
+			static function ( $to, $subject, $body ) use ( &$mail ) {
+				unset( $to, $subject );
+				$mail[] = (string) $body;
+				return true;
+			}
+		);
+	}
+
+	/**
 	 * Stub the helpers the runner and the log batch share.
 	 */
 	private function stub_wordpress(): void {
@@ -997,6 +1129,27 @@ class UrlCheckRunnerTest extends TestCase {
 			public $fail_updates = 0;
 
 			/**
+			 * How many upcoming inserts should fail before a write succeeds.
+			 *
+			 * @var int
+			 */
+			public $fail_inserts = 0;
+
+			/**
+			 * Inserts attempted, including the ones that failed.
+			 *
+			 * @var int
+			 */
+			public $inserts = 0;
+
+			/**
+			 * Updates attempted, including the ones that failed.
+			 *
+			 * @var int
+			 */
+			public $updates = 0;
+
+			/**
 			 * URL check rows.
 			 *
 			 * @var array<int, array<string, mixed>>
@@ -1080,6 +1233,12 @@ class UrlCheckRunnerTest extends TestCase {
 			public function insert( $table, $data, $format = null ) {
 				unset( $table, $format );
 
+				++$this->inserts;
+				if ( $this->fail_inserts > 0 ) {
+					--$this->fail_inserts;
+					return false;
+				}
+
 				++$this->insert_id;
 				$data['id']   = $this->insert_id;
 				$this->rows[] = $data;
@@ -1100,6 +1259,7 @@ class UrlCheckRunnerTest extends TestCase {
 			public function update( $table, $data, $where, $format = null, $where_format = null ) {
 				unset( $table, $format, $where_format );
 
+				++$this->updates;
 				if ( $this->fail_updates > 0 ) {
 					--$this->fail_updates;
 					return false;

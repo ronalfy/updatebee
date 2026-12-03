@@ -80,6 +80,9 @@ class UrlCheckPhase3Test extends TestCase {
 			 */
 			public function get_results( $query ) {
 				$this->sql = $query;
+				if ( is_string( $query ) && 1 === preg_match( '/SELECT\s+\*/i', $query ) ) {
+					return array();
+				}
 
 				return array(
 					array(
@@ -104,8 +107,11 @@ class UrlCheckPhase3Test extends TestCase {
 
 		$rows = Table_Url_Check_Results::summaries_for_batch( '11111111-1111-4111-8111-111111111111' );
 
+		$this->assertDoesNotMatchRegularExpression( '/SELECT\s+\*/i', (string) $wpdb->sql );
+		$this->assertStringContainsString( 'before_error', (string) $wpdb->sql );
 		$this->assertStringNotContainsString( 'extracted_text', $wpdb->sql );
 		$this->assertStringNotContainsString( 'body_hash', $wpdb->sql );
+		$this->assertSame( 'timeout', $rows[0]['error'] );
 		$this->assertSame( 'regressed', $rows[0]['outcome'] );
 		$this->assertSame( 200, $rows[0]['before_status'] );
 		$this->assertSame( 500, $rows[0]['after_status'] );
@@ -114,6 +120,29 @@ class UrlCheckPhase3Test extends TestCase {
 		$this->assertTrue( $rows[0]['final_url_changed'] );
 		$this->assertArrayNotHasKey( 'before_extracted_text', $rows[0] );
 		$this->assertArrayNotHasKey( 'after_body_hash', $rows[0] );
+	}
+
+	/**
+	 * An empty follow-up error uses the baseline error. Both errors stay labeled.
+	 */
+	public function test_summary_error_uses_the_baseline_when_the_follow_up_is_empty(): void {
+		$baseline = Table_Url_Check_Results::summary(
+			array(
+				'outcome'      => 'recovered',
+				'before_error' => 'timeout',
+				'after_error'  => '',
+			)
+		);
+		$both     = Table_Url_Check_Results::summary(
+			array(
+				'outcome'      => 'incomplete',
+				'before_error' => 'timeout',
+				'after_error'  => 'empty response',
+			)
+		);
+
+		$this->assertSame( 'timeout', $baseline['error'] );
+		$this->assertSame( 'Before: timeout After: empty response', $both['error'] );
 	}
 
 	/**

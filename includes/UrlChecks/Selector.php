@@ -24,6 +24,76 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Selector {
 
 	/**
+	 * Bytes of selected text one comparison may walk.
+	 *
+	 * Past this budget the comparison is incomplete. A partial digest is not stored.
+	 *
+	 * @var int
+	 */
+	private const TEXT_BUDGET = 1048576;
+
+	/**
+	 * CSS whitespace: space, tab, line feed, form feed, and carriage return.
+	 *
+	 * @var string
+	 */
+	private const CSS_WHITESPACE = " \t\n\x0C\r";
+
+	/**
+	 * HTML attributes whose selector values are ASCII case-insensitive.
+	 *
+	 * @var array<int, string>
+	 */
+	private const ASCII_CASE_INSENSITIVE_ATTRIBUTES = array(
+		'accept',
+		'accept-charset',
+		'align',
+		'alink',
+		'axis',
+		'bgcolor',
+		'charset',
+		'checked',
+		'clear',
+		'codetype',
+		'color',
+		'compact',
+		'declare',
+		'defer',
+		'dir',
+		'direction',
+		'disabled',
+		'enctype',
+		'face',
+		'frame',
+		'hreflang',
+		'http-equiv',
+		'lang',
+		'language',
+		'link',
+		'media',
+		'method',
+		'multiple',
+		'nohref',
+		'noresize',
+		'noshade',
+		'nowrap',
+		'readonly',
+		'rel',
+		'rev',
+		'rules',
+		'scope',
+		'scrolling',
+		'selected',
+		'shape',
+		'target',
+		'text',
+		'type',
+		'valign',
+		'valuetype',
+		'vlink',
+	);
+
+	/**
 	 * Whether the selector matches at least one element.
 	 *
 	 * @param string $html     Response body.
@@ -40,11 +110,15 @@ class Selector {
 	}
 
 	/**
-	 * Text of every matched element, in document order.
+	 * Digest of every matched element's text, in document order.
+	 *
+	 * Each value is length-prefixed before it is hashed, so a newline inside one
+	 * value cannot join two entries. Identical ordered selections still compare equal.
+	 * Walking more text than the budget returns null instead of a partial digest.
 	 *
 	 * @param string $html     Response body.
 	 * @param string $selector CSS selector.
-	 * @return string|null Joined text, or null when the selector could not be read.
+	 * @return string|null SHA-256 digest, or null when the selector or the budget could not be completed.
 	 */
 	public static function text( string $html, string $selector ): ?string {
 		$nodes = self::query( $html, $selector );
@@ -52,13 +126,21 @@ class Selector {
 			return null;
 		}
 
-		$parts = array();
+		$hash = hash_init( 'sha256' );
+		$used = 0;
 		foreach ( $nodes as $node ) {
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
-			$parts[] = trim( $node->textContent );
+			$value  = trim( (string) $node->textContent );
+			$length = strlen( $value );
+			if ( $length > self::TEXT_BUDGET || $used > self::TEXT_BUDGET - $length ) {
+				return null;
+			}
+
+			$used += $length;
+			hash_update( $hash, pack( 'N', $length ) . $value );
 		}
 
-		return implode( "\n", $parts );
+		return hash_final( $hash );
 	}
 
 	/**
@@ -478,7 +560,7 @@ class Selector {
 	}
 
 	/**
-	 * Advance past spaces and tabs.
+	 * Advance past CSS whitespace. A non-breaking space stays an identifier character.
 	 *
 	 * @param string $selector Full selector.
 	 * @param int    $offset   Byte offset.
@@ -488,8 +570,7 @@ class Selector {
 		$length  = strlen( $selector );
 		$started = $offset;
 		while ( $offset < $length ) {
-			$byte = ord( $selector[ $offset ] );
-			if ( 32 !== $byte && 9 !== $byte && 10 !== $byte && 13 !== $byte ) {
+			if ( ! str_contains( self::CSS_WHITESPACE, $selector[ $offset ] ) ) {
 				break;
 			}
 			++$offset;
@@ -628,8 +709,7 @@ class Selector {
 
 		$classes = isset( $compound['classes'] ) && is_array( $compound['classes'] ) ? $compound['classes'] : array();
 		if ( array() !== $classes ) {
-			$tokens = preg_split( '/\s+/', trim( $element->getAttribute( 'class' ) ) );
-			$tokens = is_array( $tokens ) ? $tokens : array();
+			$tokens = self::split_css_tokens( $element->getAttribute( 'class' ) );
 			foreach ( $classes as $class ) {
 				if ( ! is_string( $class ) || ! in_array( $class, $tokens, true ) ) {
 					return false;
@@ -674,7 +754,7 @@ class Selector {
 
 		switch ( $operator ) {
 			case '=':
-				return $actual === $expected;
+				return self::attribute_values_equal( $name, $actual, $expected );
 			case '*=':
 				return '' !== $expected && str_contains( $actual, $expected );
 			case '^=':
@@ -682,13 +762,62 @@ class Selector {
 			case '$=':
 				return '' !== $expected && str_ends_with( $actual, $expected );
 			case '~=':
-				$words = preg_split( '/\s+/', $actual );
-				return '' !== $expected && is_array( $words ) && in_array( $expected, $words, true );
+				$words = self::split_css_tokens( $actual );
+				return '' !== $expected && in_array( $expected, $words, true );
 			case '|=':
 				return $actual === $expected || str_starts_with( $actual, $expected . '-' );
 			default:
 				return false;
 		}
+	}
+
+	/**
+	 * Whether two attribute values are equal for this attribute name.
+	 *
+	 * ASCII case-folding applies only to attributes HTML specifies as case-insensitive.
+	 * Other attributes, including data-* values, stay case-sensitive.
+	 *
+	 * @param string $name     Attribute name.
+	 * @param string $actual   Value on the element.
+	 * @param string $expected Value in the selector.
+	 * @return bool
+	 */
+	private static function attribute_values_equal( string $name, string $actual, string $expected ): bool {
+		if ( ! in_array( strtolower( $name ), self::ASCII_CASE_INSENSITIVE_ATTRIBUTES, true ) ) {
+			return $actual === $expected;
+		}
+
+		return self::ascii_lower( $actual ) === self::ascii_lower( $expected );
+	}
+
+	/**
+	 * Lower ASCII letters and leave every other byte unchanged.
+	 *
+	 * @param string $value Attribute value.
+	 * @return string
+	 */
+	private static function ascii_lower( string $value ): string {
+		return strtr( $value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz' );
+	}
+
+	/**
+	 * Split a class or attribute value on CSS whitespace only.
+	 *
+	 * A vertical tab stays inside a token.
+	 *
+	 * @param string $value Raw attribute value.
+	 * @return array<int, string>
+	 */
+	private static function split_css_tokens( string $value ): array {
+		$trimmed = trim( $value, self::CSS_WHITESPACE );
+		if ( '' === $trimmed ) {
+			return array();
+		}
+
+		$pattern = '/[' . preg_quote( self::CSS_WHITESPACE, '/' ) . ']+/';
+		$parts   = preg_split( $pattern, $trimmed );
+
+		return is_array( $parts ) ? $parts : array();
 	}
 
 	/**
