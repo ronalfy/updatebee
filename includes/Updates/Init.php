@@ -17,6 +17,7 @@ use UpdateBee\Functions;
 use UpdateBee\Logs;
 use UpdateBee\Options;
 use UpdateBee\Tables\Table_Logs;
+use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
 /**
  * Bootstrap update filters and cron fallbacks.
@@ -241,11 +242,16 @@ class Init {
 				$started = true;
 			}
 			if ( $started ) {
+				// Baseline after the UUID exists and before the direct updater call.
+				// The follow-up runs when that call returns, before finally closes the batch.
+				// The action those calls can nest into does not fetch: it did not open this batch.
+				Url_Check_Runner::capture_baseline( $run_id );
 				try {
 					wp_maybe_auto_update();
 				} catch ( \Throwable $thrown ) {
 					$failed = $thrown;
 				}
+				Url_Check_Runner::capture_follow_up( $run_id );
 			}
 		} finally {
 			Logs::end_batch( 'automatic' );

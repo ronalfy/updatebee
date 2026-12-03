@@ -1,0 +1,869 @@
+<?php
+/**
+ * Fetch URL checks before and after an update run.
+ *
+ * @package updatebee
+ */
+
+namespace UpdateBee\UrlChecks;
+
+/**
+ * Do not load directly.
+ */
+if ( ! defined( 'ABSPATH' ) ) {
+	die();
+}
+
+use UpdateBee\Tables\Table_Url_Check_Results;
+use UpdateBee\Tables\Table_Url_Checks;
+
+/**
+ * Run the before and after passes for one update UUID.
+ *
+ * Forced runs call this around wp_maybe_auto_update(). Cron calls it only when
+ * the wp_maybe_auto_update action opened the batch. Manual runs capture the
+ * baseline before maintenance mode and the follow-up on shutdown, before the
+ * manual batch closes. A nested automatic action does not fetch again.
+ */
+class Runner {
+
+	/**
+	 * Seconds allowed for one request.
+	 *
+	 * @var int
+	 */
+	public const REQUEST_TIMEOUT = 5;
+
+	/**
+	 * Redirects wp_safe_remote_get() may follow.
+	 *
+	 * @var int
+	 */
+	public const MAX_REDIRECTS = 3;
+
+	/**
+	 * Maximum response body, in bytes. One mebibyte.
+	 *
+	 * @var int
+	 */
+	public const BODY_LIMIT = 1048576;
+
+	/**
+	 * Fetch time allowed for one pass, in seconds.
+	 *
+	 * @var int
+	 */
+	public const PASS_BUDGET_SECONDS = 15;
+
+	/**
+	 * The request took longer than its own limit.
+	 */
+	public const ERROR_TIMEOUT = 'timeout';
+
+	/**
+	 * The pass budget was already spent, so this URL was not requested.
+	 */
+	public const ERROR_BUDGET = 'time budget';
+
+	/**
+	 * The body was cut off before a required check could be confirmed.
+	 */
+	public const ERROR_TRUNCATED = 'response truncated';
+
+	/**
+	 * The CSS selector could not be applied.
+	 */
+	public const ERROR_SELECTOR = 'selector could not be read';
+
+	/**
+	 * The transport returned no HTTP status.
+	 */
+	public const ERROR_EMPTY = 'empty response';
+
+	/**
+	 * UUID captured for the manual request, before logging opens the batch.
+	 *
+	 * @var string|null
+	 */
+	private static $manual_batch_id = null;
+
+	/**
+	 * Batch ids whose baseline pass already ran.
+	 *
+	 * @var array<string, bool>
+	 */
+	private static $baselined = array();
+
+	/**
+	 * Batch ids whose follow-up pass already ran.
+	 *
+	 * @var array<string, bool>
+	 */
+	private static $followed_up = array();
+
+	/**
+	 * Clock used to measure fetch time. Null uses microtime().
+	 *
+	 * @var callable|null
+	 */
+	private static $clock = null;
+
+	/**
+	 * Register the manual-request hooks.
+	 *
+	 * Forced and cron passes are called from the batch they belong to, so a
+	 * nested wp_maybe_auto_update does not register a second fetch.
+	 */
+	public function run(): void {
+		add_action( 'wp_ajax_update-plugin', array( self::class, 'capture_manual_baseline' ), 0 );
+		add_action( 'wp_ajax_update-theme', array( self::class, 'capture_manual_baseline' ), 0 );
+		add_action( 'admin_action_update-selected', array( self::class, 'capture_bulk_baseline' ), 0 );
+		add_action( 'admin_action_update-selected-themes', array( self::class, 'capture_bulk_baseline' ), 0 );
+	}
+
+	/**
+	 * Replace the clock that measures fetch time.
+	 *
+	 * @param callable|null $clock Returns the current time in seconds, or null for microtime().
+	 */
+	public static function set_clock( ?callable $clock ): void {
+		self::$clock = $clock;
+	}
+
+	/**
+	 * Clear the baseline remembered for this process.
+	 *
+	 * Request state is static because the follow-up runs later in the same request.
+	 */
+	public static function reset_request_state(): void {
+		self::$manual_batch_id = null;
+		self::$baselined       = array();
+		self::$followed_up     = array();
+		self::$clock           = null;
+	}
+
+	/**
+	 * UUID stored with the manual baseline, when this request captured one.
+	 *
+	 * @return string|null
+	 */
+	public static function manual_batch_id(): ?string {
+		if ( ! is_string( self::$manual_batch_id ) || '' === self::$manual_batch_id ) {
+			return null;
+		}
+
+		return self::$manual_batch_id;
+	}
+
+	/**
+	 * Fetch enabled URLs and store the baseline under this run.
+	 *
+	 * @param string $batch_id Version 4 UUID.
+	 */
+	public static function capture_baseline( string $batch_id ): void {
+		if ( ! self::is_batch( $batch_id ) || isset( self::$baselined[ $batch_id ] ) ) {
+			return;
+		}
+
+		self::$baselined[ $batch_id ] = true;
+		$checks                       = Table_Url_Checks::enabled_checks();
+		if ( array() === $checks ) {
+			return;
+		}
+
+		$elapsed = 0.0;
+		foreach ( $checks as $check ) {
+			Table_Url_Check_Results::insert_baseline( $batch_id, $check, self::fetch_one( $check, $elapsed ) );
+		}
+	}
+
+	/**
+	 * Fetch the follow-up for rows already stored under this run.
+	 *
+	 * @param string $batch_id Version 4 UUID captured with the baseline.
+	 */
+	public static function capture_follow_up( string $batch_id ): void {
+		if ( ! self::is_batch( $batch_id ) || isset( self::$followed_up[ $batch_id ] ) ) {
+			return;
+		}
+
+		self::$followed_up[ $batch_id ] = true;
+		$rows                           = Table_Url_Check_Results::rows_for_batch( $batch_id );
+		$elapsed                        = 0.0;
+		foreach ( $rows as $row ) {
+			if ( is_string( $row['after_checked_at'] ) && '' !== $row['after_checked_at'] ) {
+				continue;
+			}
+
+			$after = self::fetch_one( $row, $elapsed );
+			Table_Url_Check_Results::save_follow_up(
+				(int) $row['id'],
+				$after,
+				self::pair_outcome( self::side_from_row( $row, 'before' ), $after, $row ),
+				self::final_urls_differ( self::side_from_row( $row, 'before' ), $after )
+			);
+		}
+	}
+
+	/**
+	 * Baseline for a single plugin or theme update, before maintenance mode.
+	 */
+	public static function capture_manual_baseline(): void {
+		if ( is_string( self::$manual_batch_id ) && '' !== self::$manual_batch_id ) {
+			return;
+		}
+
+		if ( array() === Table_Url_Checks::enabled_checks() ) {
+			return;
+		}
+
+		$batch_id = function_exists( 'wp_generate_uuid4' ) ? wp_generate_uuid4() : '';
+		if ( ! is_string( $batch_id ) || ! self::is_batch( $batch_id ) ) {
+			return;
+		}
+
+		self::$manual_batch_id = $batch_id;
+		self::capture_baseline( $batch_id );
+	}
+
+	/**
+	 * Baseline for a bulk update on update.php, before the upgrader is constructed.
+	 *
+	 * The plugins screen uses the same action name to render an iframe. That request is not the update.
+	 */
+	public static function capture_bulk_baseline(): void {
+		$page = isset( $GLOBALS['pagenow'] ) ? (string) $GLOBALS['pagenow'] : '';
+		if ( 'update.php' !== $page ) {
+			return;
+		}
+
+		self::capture_manual_baseline();
+	}
+
+	/**
+	 * Follow-up for the manual baseline, using the UUID stored before logging.
+	 */
+	public static function capture_manual_follow_up(): void {
+		$batch_id = self::manual_batch_id();
+		if ( ! is_string( $batch_id ) ) {
+			return;
+		}
+
+		self::capture_follow_up( $batch_id );
+	}
+
+	/**
+	 * Arguments for one public fetch.
+	 *
+	 * The URL is requested unchanged. A cache-busting query argument would
+	 * change the final URL the check is supposed to record.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function request_args(): array {
+		return array(
+			'timeout'             => self::REQUEST_TIMEOUT,
+			'redirection'         => self::MAX_REDIRECTS,
+			'limit_response_size' => self::BODY_LIMIT,
+			'headers'             => array(
+				'Cache-Control' => 'no-cache',
+				'Pragma'        => 'no-cache',
+			),
+		);
+	}
+
+	/**
+	 * Fetch one URL, or record that the pass budget was already spent.
+	 *
+	 * @param array<string, mixed> $config  Check snapshot. The URL is the configured URL.
+	 * @param float                $elapsed Fetch time already used by this pass, in seconds.
+	 * @return array<string, mixed>
+	 */
+	private static function fetch_one( array $config, float &$elapsed ): array {
+		if ( $elapsed >= self::PASS_BUDGET_SECONDS ) {
+			return self::failed( self::ERROR_BUDGET );
+		}
+
+		$url     = isset( $config['url'] ) ? (string) $config['url'] : '';
+		$started = self::now();
+		try {
+			$response = wp_safe_remote_get( $url, self::request_args() );
+		} catch ( \Throwable $thrown ) {
+			$elapsed += max( 0.0, self::now() - $started );
+			return self::failed( self::plain_error( $thrown->getMessage() ) );
+		}
+
+		$duration = max( 0.0, self::now() - $started );
+		$elapsed += $duration;
+		if ( $duration > self::REQUEST_TIMEOUT ) {
+			return self::failed( self::ERROR_TIMEOUT, self::response_bits( $response, $url ) );
+		}
+
+		if ( is_wp_error( $response ) ) {
+			$message = $response->get_error_message();
+			$error   = self::is_timeout_message( $message ) ? self::ERROR_TIMEOUT : self::plain_error( $message );
+			return self::failed( $error );
+		}
+
+		if ( ! is_array( $response ) ) {
+			return self::failed( self::ERROR_EMPTY );
+		}
+
+		$status    = self::response_status( $response );
+		$final_url = self::final_url( $response, $url );
+		if ( null === $status ) {
+			return self::failed(
+				self::ERROR_EMPTY,
+				array(
+					'final_url' => $final_url,
+				)
+			);
+		}
+
+		$body      = self::response_body( $response );
+		$truncated = self::body_was_truncated( $body, $response );
+		$evaluated = self::evaluate_body( $body, $config, $truncated );
+		$snapshot  = array(
+			'incomplete'       => false,
+			'status'           => $status,
+			'final_url'        => $final_url,
+			'phrase_present'   => $evaluated['phrase_present'],
+			'selector_present' => $evaluated['selector_present'],
+			'body_hash'        => null,
+			'extracted_text'   => null,
+			'checked_at'       => self::checked_at(),
+			'error'            => null,
+		);
+
+		if ( $evaluated['unreadable_selector'] ) {
+			$snapshot['incomplete'] = true;
+			$snapshot['error']      = self::ERROR_SELECTOR;
+			return $snapshot;
+		}
+
+		if ( $truncated && self::truncation_is_unconfirmed( $config, $evaluated ) ) {
+			$snapshot['incomplete']       = true;
+			$snapshot['error']            = self::ERROR_TRUNCATED;
+			$snapshot['phrase_present']   = true === $evaluated['phrase_found'] ? true : null;
+			$snapshot['selector_present'] = true === $evaluated['selector_found'] ? true : null;
+			return $snapshot;
+		}
+
+		if ( self::switch_is_on( $config['exact_body'] ?? false ) && ! $truncated ) {
+			$snapshot['body_hash'] = hash( 'sha256', $body );
+		}
+
+		$selector = isset( $config['css_selector'] ) ? (string) $config['css_selector'] : '';
+		if ( self::switch_is_on( $config['exact_selected_text'] ?? false ) && '' !== $selector && true === $snapshot['selector_present'] && ! $truncated ) {
+			$snapshot['extracted_text'] = $evaluated['extracted_text'];
+		}
+
+		return $snapshot;
+	}
+
+	/**
+	 * Phrase and selector results for one body.
+	 *
+	 * A truncated body can confirm that a phrase or selector is present. It cannot
+	 * confirm that one is missing, so a miss stays null instead of false.
+	 *
+	 * @param string               $body      Response body.
+	 * @param array<string, mixed> $config    Check snapshot.
+	 * @param bool                 $truncated Whether the body was cut off.
+	 * @return array<string, mixed>
+	 */
+	private static function evaluate_body( string $body, array $config, bool $truncated ): array {
+		$phrase   = isset( $config['required_phrase'] ) ? (string) $config['required_phrase'] : '';
+		$selector = isset( $config['css_selector'] ) ? (string) $config['css_selector'] : '';
+
+		$phrase_present = null;
+		$phrase_found   = null;
+		if ( '' !== $phrase ) {
+			$phrase_found = str_contains( $body, $phrase );
+			if ( $phrase_found || ! $truncated ) {
+				$phrase_present = $phrase_found;
+			}
+		}
+
+		$selector_present = null;
+		$selector_found   = null;
+		$extracted        = null;
+		$unreadable       = false;
+		if ( '' !== $selector ) {
+			$selector_found = Selector::matches( $body, $selector );
+			if ( null === $selector_found ) {
+				$unreadable = true;
+			} elseif ( $selector_found || ! $truncated ) {
+				$selector_present = $selector_found;
+			}
+
+			if ( true === $selector_found && self::switch_is_on( $config['exact_selected_text'] ?? false ) ) {
+				$extracted = Selector::text( $body, $selector );
+			}
+		}
+
+		return array(
+			'phrase_present'      => $phrase_present,
+			'phrase_found'        => $phrase_found,
+			'selector_present'    => $selector_present,
+			'selector_found'      => $selector_found,
+			'unreadable_selector' => $unreadable,
+			'extracted_text'      => $extracted,
+		);
+	}
+
+	/**
+	 * Whether a cut-off body still leaves a required check unconfirmed.
+	 *
+	 * @param array<string, mixed> $config    Check snapshot.
+	 * @param array<string, mixed> $evaluated Phrase and selector results.
+	 * @return bool
+	 */
+	private static function truncation_is_unconfirmed( array $config, array $evaluated ): bool {
+		$phrase   = isset( $config['required_phrase'] ) ? (string) $config['required_phrase'] : '';
+		$selector = isset( $config['css_selector'] ) ? (string) $config['css_selector'] : '';
+		if ( '' !== $phrase && true !== $evaluated['phrase_found'] ) {
+			return true;
+		}
+
+		if ( '' !== $selector && true !== $evaluated['selector_found'] ) {
+			return true;
+		}
+
+		if ( self::switch_is_on( $config['exact_body'] ?? false ) ) {
+			return true;
+		}
+
+		return self::switch_is_on( $config['exact_selected_text'] ?? false ) && '' !== $selector;
+	}
+
+	/**
+	 * Pair outcome from two finished or unfinished snapshots.
+	 *
+	 * Exact body and exact selected text are pair comparisons. A mismatch makes
+	 * the follow-up unhealthy. A final URL change is not part of this result.
+	 *
+	 * @param array<string, mixed> $before Baseline fetch.
+	 * @param array<string, mixed> $after  Follow-up fetch.
+	 * @param array<string, mixed> $config Check snapshot.
+	 * @return string
+	 */
+	private static function pair_outcome( array $before, array $after, array $config ): string {
+		if ( self::is_incomplete( $before ) || self::is_incomplete( $after ) ) {
+			return 'incomplete';
+		}
+
+		$before_healthy = self::snapshot_healthy( $before, $config );
+		$after_healthy  = self::snapshot_healthy( $after, $config );
+		if ( ! self::exact_values_agree( $before, $after, $config ) ) {
+			$after_healthy = false;
+		}
+
+		if ( $before_healthy && $after_healthy ) {
+			return 'healthy';
+		}
+
+		if ( ! $before_healthy && $after_healthy ) {
+			return 'recovered';
+		}
+
+		if ( $before_healthy && ! $after_healthy ) {
+			return 'regressed';
+		}
+
+		return 'already_failing';
+	}
+
+	/**
+	 * Whether one snapshot meets the health rule.
+	 *
+	 * @param array<string, mixed> $snapshot Fetch result.
+	 * @param array<string, mixed> $config   Check snapshot.
+	 * @return bool
+	 */
+	private static function snapshot_healthy( array $snapshot, array $config ): bool {
+		if ( self::is_incomplete( $snapshot ) ) {
+			return false;
+		}
+
+		$status = $snapshot['status'] ?? null;
+		if ( ! is_int( $status ) ) {
+			return false;
+		}
+
+		$expected = $config['status_code'] ?? null;
+		if ( is_int( $expected ) ) {
+			if ( $status !== $expected ) {
+				return false;
+			}
+		} elseif ( $status < 200 || $status > 299 ) {
+			return false;
+		}
+
+		$phrase = isset( $config['required_phrase'] ) ? (string) $config['required_phrase'] : '';
+		if ( '' !== $phrase && true !== ( $snapshot['phrase_present'] ?? null ) ) {
+			return false;
+		}
+
+		$selector = isset( $config['css_selector'] ) ? (string) $config['css_selector'] : '';
+		if ( '' !== $selector && true !== ( $snapshot['selector_present'] ?? null ) ) {
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether the optional exact comparisons agree.
+	 *
+	 * An empty selector has no selected text to compare. The switch then does not fail the pair.
+	 *
+	 * @param array<string, mixed> $before Baseline fetch.
+	 * @param array<string, mixed> $after  Follow-up fetch.
+	 * @param array<string, mixed> $config Check snapshot.
+	 * @return bool
+	 */
+	private static function exact_values_agree( array $before, array $after, array $config ): bool {
+		if ( self::switch_is_on( $config['exact_body'] ?? false ) ) {
+			$before_hash = $before['body_hash'] ?? null;
+			$after_hash  = $after['body_hash'] ?? null;
+			if ( ! is_string( $before_hash ) || ! is_string( $after_hash ) || $before_hash !== $after_hash ) {
+				return false;
+			}
+		}
+
+		$selector = isset( $config['css_selector'] ) ? (string) $config['css_selector'] : '';
+		if ( self::switch_is_on( $config['exact_selected_text'] ?? false ) && '' !== $selector ) {
+			$before_text = $before['extracted_text'] ?? null;
+			$after_text  = $after['extracted_text'] ?? null;
+			if ( ! is_string( $before_text ) || ! is_string( $after_text ) || $before_text !== $after_text ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether the follow-up landed on a different final URL.
+	 *
+	 * @param array<string, mixed> $before Baseline fetch.
+	 * @param array<string, mixed> $after  Follow-up fetch.
+	 * @return bool
+	 */
+	private static function final_urls_differ( array $before, array $after ): bool {
+		$before_url = $before['final_url'] ?? null;
+		$after_url  = $after['final_url'] ?? null;
+		if ( ! is_string( $before_url ) || '' === $before_url || ! is_string( $after_url ) || '' === $after_url ) {
+			return false;
+		}
+
+		return $before_url !== $after_url;
+	}
+
+	/**
+	 * Rebuild one stored side into the fetch shape the outcome compares.
+	 *
+	 * @param array<string, mixed> $row  Result row.
+	 * @param string               $side before or after.
+	 * @return array<string, mixed>
+	 */
+	private static function side_from_row( array $row, string $side ): array {
+		$error = $row[ $side . '_error' ] ?? null;
+
+		return array(
+			'incomplete'       => is_string( $error ) && '' !== $error,
+			'status'           => $row[ $side . '_status' ] ?? null,
+			'final_url'        => $row[ $side . '_final_url' ] ?? null,
+			'phrase_present'   => $row[ $side . '_phrase_present' ] ?? null,
+			'selector_present' => $row[ $side . '_selector_present' ] ?? null,
+			'body_hash'        => $row[ $side . '_body_hash' ] ?? null,
+			'extracted_text'   => $row[ $side . '_extracted_text' ] ?? null,
+			'checked_at'       => $row[ $side . '_checked_at' ] ?? null,
+			'error'            => $error,
+		);
+	}
+
+	/**
+	 * Whether a fetch did not finish.
+	 *
+	 * @param array<string, mixed> $snapshot Fetch result.
+	 * @return bool
+	 */
+	private static function is_incomplete( array $snapshot ): bool {
+		return ! empty( $snapshot['incomplete'] ) || ( is_string( $snapshot['error'] ?? null ) && '' !== $snapshot['error'] );
+	}
+
+	/**
+	 * An unfinished fetch.
+	 *
+	 * @param string               $error Reason.
+	 * @param array<string, mixed> $bits  Status and final URL when a late response arrived.
+	 * @return array<string, mixed>
+	 */
+	private static function failed( string $error, array $bits = array() ): array {
+		return array(
+			'incomplete'       => true,
+			'status'           => $bits['status'] ?? null,
+			'final_url'        => $bits['final_url'] ?? null,
+			'phrase_present'   => null,
+			'selector_present' => null,
+			'body_hash'        => null,
+			'extracted_text'   => null,
+			'checked_at'       => self::checked_at(),
+			'error'            => '' === $error ? self::ERROR_EMPTY : $error,
+		);
+	}
+
+	/**
+	 * Status and final URL from a response that missed its time limit.
+	 *
+	 * @param mixed  $response  Transport return value.
+	 * @param string $requested Configured URL.
+	 * @return array<string, mixed>
+	 */
+	private static function response_bits( $response, string $requested ): array {
+		if ( ! is_array( $response ) ) {
+			return array();
+		}
+
+		return array(
+			'status'    => self::response_status( $response ),
+			'final_url' => self::final_url( $response, $requested ),
+		);
+	}
+
+	/**
+	 * Final HTTP status, after redirects.
+	 *
+	 * @param array<string, mixed> $response Transport response.
+	 * @return int|null
+	 */
+	private static function response_status( array $response ): ?int {
+		$code = $response['response']['code'] ?? null;
+		if ( is_int( $code ) && $code >= 100 && $code <= 599 ) {
+			return $code;
+		}
+
+		if ( is_string( $code ) && preg_match( '/^\d{3}$/', $code ) ) {
+			$code = (int) $code;
+			if ( $code >= 100 && $code <= 599 ) {
+				return $code;
+			}
+		}
+
+		if ( function_exists( 'wp_remote_retrieve_response_code' ) ) {
+			$retrieved = (int) wp_remote_retrieve_response_code( $response );
+			if ( $retrieved >= 100 && $retrieved <= 599 ) {
+				return $retrieved;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Response body. The caller hashes or searches it and then drops it.
+	 *
+	 * @param array<string, mixed> $response Transport response.
+	 * @return string
+	 */
+	private static function response_body( array $response ): string {
+		if ( isset( $response['body'] ) && is_string( $response['body'] ) ) {
+			return $response['body'];
+		}
+
+		if ( function_exists( 'wp_remote_retrieve_body' ) ) {
+			$body = wp_remote_retrieve_body( $response );
+			return is_string( $body ) ? $body : '';
+		}
+
+		return '';
+	}
+
+	/**
+	 * URL the transport finished on.
+	 *
+	 * @param array<string, mixed> $response  Transport response.
+	 * @param string               $requested Configured URL.
+	 * @return string
+	 */
+	private static function final_url( array $response, string $requested ): string {
+		$http = $response['http_response'] ?? null;
+		if ( is_object( $http ) && method_exists( $http, 'get_response_object' ) ) {
+			$raw = $http->get_response_object();
+			if ( is_object( $raw ) && isset( $raw->url ) && is_string( $raw->url ) && '' !== $raw->url ) {
+				return self::clean_url( $raw->url );
+			}
+		}
+
+		if ( isset( $response['url'] ) && is_string( $response['url'] ) && '' !== $response['url'] ) {
+			return self::clean_url( $response['url'] );
+		}
+
+		return self::clean_url( $requested );
+	}
+
+	/**
+	 * Whether the transport stopped before the full body arrived.
+	 *
+	 * A body that reaches the one mebibyte cap without a matching content length
+	 * is cut off. A declared length larger than the bytes we received is cut off too.
+	 *
+	 * @param string               $body     Response body.
+	 * @param array<string, mixed> $response Transport response.
+	 * @return bool
+	 */
+	private static function body_was_truncated( string $body, array $response ): bool {
+		$length   = strlen( $body );
+		$declared = self::header_value( $response, 'content-length' );
+		$expected = ( '' !== $declared && ctype_digit( $declared ) ) ? (int) $declared : null;
+		if ( null !== $expected && $expected > $length ) {
+			return true;
+		}
+
+		return $length >= self::BODY_LIMIT && null === $expected;
+	}
+
+	/**
+	 * One response header.
+	 *
+	 * @param array<string, mixed> $response Transport response.
+	 * @param string               $name     Header name.
+	 * @return string
+	 */
+	private static function header_value( array $response, string $name ): string {
+		$headers = $response['headers'] ?? null;
+		if ( is_array( $headers ) ) {
+			foreach ( $headers as $key => $value ) {
+				if ( ! is_string( $key ) || strtolower( $key ) !== strtolower( $name ) ) {
+					continue;
+				}
+
+				return self::header_string( $value );
+			}
+
+			return '';
+		}
+
+		if ( is_object( $headers ) && method_exists( $headers, 'offsetGet' ) ) {
+			return self::header_string( $headers->offsetGet( $name ) );
+		}
+
+		return '';
+	}
+
+	/**
+	 * Header value as text.
+	 *
+	 * @param mixed $value Raw header.
+	 * @return string
+	 */
+	private static function header_string( $value ): string {
+		if ( is_array( $value ) ) {
+			$value = reset( $value );
+		}
+
+		return is_scalar( $value ) ? trim( (string) $value ) : '';
+	}
+
+	/**
+	 * Whether a transport error is a timeout.
+	 *
+	 * @param string $message Error message.
+	 * @return bool
+	 */
+	private static function is_timeout_message( string $message ): bool {
+		$message = strtolower( $message );
+
+		return str_contains( $message, 'timed out' ) || str_contains( $message, 'timeout' ) || str_contains( $message, 'curl error 28' );
+	}
+
+	/**
+	 * Keep an error short enough to store, without the response body.
+	 *
+	 * @param string $message Raw message.
+	 * @return string
+	 */
+	private static function plain_error( string $message ): string {
+		$message = trim( wp_strip_all_tags( $message ) );
+		$cleaned = preg_replace( '/[[:cntrl:]]+/', ' ', $message );
+		$message = is_string( $cleaned ) ? trim( $cleaned ) : '';
+		if ( '' === $message ) {
+			return self::ERROR_EMPTY;
+		}
+
+		if ( strlen( $message ) > 500 ) {
+			$message = substr( $message, 0, 500 );
+		}
+
+		return $message;
+	}
+
+	/**
+	 * Store a URL that came back from the transport.
+	 *
+	 * @param string $url Final or requested URL.
+	 * @return string
+	 */
+	private static function clean_url( string $url ): string {
+		$url = trim( $url );
+		if ( function_exists( 'esc_url_raw' ) ) {
+			$clean = esc_url_raw( $url );
+			if ( is_string( $clean ) && '' !== $clean ) {
+				return $clean;
+			}
+		}
+
+		return $url;
+	}
+
+	/**
+	 * Timestamp for a fetch.
+	 *
+	 * @return string
+	 */
+	private static function checked_at(): string {
+		if ( function_exists( 'current_time' ) ) {
+			$stamp = current_time( 'mysql' );
+			if ( is_string( $stamp ) && '' !== $stamp ) {
+				return $stamp;
+			}
+		}
+
+		return gmdate( 'Y-m-d H:i:s' );
+	}
+
+	/**
+	 * Current fetch clock, in seconds.
+	 *
+	 * @return float
+	 */
+	private static function now(): float {
+		if ( is_callable( self::$clock ) ) {
+			return (float) call_user_func( self::$clock );
+		}
+
+		return microtime( true );
+	}
+
+	/**
+	 * Whether a value is a version 4 UUID.
+	 *
+	 * @param string $batch_id Candidate id.
+	 * @return bool
+	 */
+	private static function is_batch( string $batch_id ): bool {
+		return function_exists( 'wp_is_uuid' ) && wp_is_uuid( $batch_id, 4 );
+	}
+
+	/**
+	 * Whether a check switch is on.
+	 *
+	 * @param mixed $value Stored switch.
+	 * @return bool
+	 */
+	private static function switch_is_on( $value ): bool {
+		return true === $value || 1 === $value || '1' === $value;
+	}
+}

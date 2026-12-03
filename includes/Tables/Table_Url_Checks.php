@@ -227,6 +227,44 @@ class Table_Url_Checks extends Tables {
 	}
 
 	/**
+	 * Enabled checks, oldest first.
+	 *
+	 * A database double without this query returns nothing, so a log write does not fetch.
+	 *
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function enabled_checks(): array {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->base_prefix ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return array();
+		}
+
+		$table_name = \esc_sql( static::get_table_name() );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin-owned table; name escaped with esc_sql. The predicate is a literal.
+		$results = $wpdb->get_results( "SELECT * FROM `{$table_name}` WHERE `enabled` = 1 ORDER BY `id` ASC", ARRAY_A );
+		if ( ! is_array( $results ) ) {
+			return array();
+		}
+
+		$rows = array();
+		foreach ( $results as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$normalized = self::normalize_row( $row );
+			if ( ! $normalized['enabled'] || '' === $normalized['url'] ) {
+				continue;
+			}
+
+			$rows[] = $normalized;
+		}
+
+		return $rows;
+	}
+
+	/**
 	 * One stored URL check.
 	 *
 	 * @param int $id Row id.
