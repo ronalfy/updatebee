@@ -1525,11 +1525,15 @@ class Settings_Transfer {
 	 * @return string|\WP_Error Stylesheet.
 	 */
 	public static function parse_theme_stylesheet( string $stylesheet ) {
-		if ( strlen( $stylesheet ) > 100 || str_contains( $stylesheet, "\0" ) || str_contains( $stylesheet, '..' ) || str_contains( $stylesheet, '/' ) || str_contains( $stylesheet, '\\' ) ) {
+		if ( strlen( $stylesheet ) > 100 || str_contains( $stylesheet, "\0" ) || str_contains( $stylesheet, '..' ) || str_contains( $stylesheet, '\\' ) ) {
 			return self::rejected();
 		}
 
-		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]*$/', $stylesheet ) ) {
+		if ( substr_count( $stylesheet, '/' ) > 1 ) {
+			return self::rejected();
+		}
+
+		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]*(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)?$/', $stylesheet ) ) {
 			return self::rejected();
 		}
 

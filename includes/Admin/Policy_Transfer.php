@@ -93,9 +93,9 @@ class Policy_Transfer {
 
 		check_ajax_referer( self::EXPORT_NONCE_ACTION, 'nonce' );
 
-		$encoded = wp_json_encode( self::build_document(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		if ( ! is_string( $encoded ) ) {
-			wp_die( esc_html__( 'Policy could not be exported.', 'updatebee' ) );
+		$encoded = self::export_json();
+		if ( is_wp_error( $encoded ) ) {
+			wp_die( esc_html( $encoded->get_error_message() ) );
 		}
 
 		nocache_headers();
@@ -175,9 +175,14 @@ class Policy_Transfer {
 
 		$result = self::apply_json( $raw, $choices );
 		if ( is_wp_error( $result ) ) {
-			$message = 'updatebee_policy_save_failed' === $result->get_error_code()
-				? __( 'Policy could not be imported.', 'updatebee' )
-				: __( 'Policy file was rejected.', 'updatebee' );
+			$code = $result->get_error_code();
+			if ( 'updatebee_policy_save_failed' === $code || 'updatebee_cron_schedule_failed' === $code ) {
+				$message = __( 'Policy could not be imported.', 'updatebee' );
+			} elseif ( 'updatebee_policy_preview_required' === $code ) {
+				$message = $result->get_error_message();
+			} else {
+				$message = __( 'Policy file was rejected.', 'updatebee' );
+			}
 			wp_send_json_error(
 				array(
 					'message' => $message,
@@ -210,6 +215,15 @@ class Policy_Transfer {
 	}
 
 	/**
+	 * Encode a policy for download, or refuse a document the importer would reject.
+	 *
+	 * @return string|\WP_Error JSON document, or an error when the policy cannot be transferred.
+	 */
+	public static function export_json() {
+		return self::encode_document( self::build_document() );
+	}
+
+	/**
 	 * Diff a policy document against this site.
 	 *
 	 * @param string $raw JSON document.
@@ -225,7 +239,7 @@ class Policy_Transfer {
 	}
 
 	/**
-	 * Apply a validated policy. Conflicts default to keeping the local rule.
+	 * Apply a validated policy. Each conflict needs an explicit keep or accept choice.
 	 *
 	 * @param string               $raw     JSON document.
 	 * @param array<string, mixed> $choices Plugin, theme, and translation id => keep or accept.
@@ -582,7 +596,7 @@ class Policy_Transfer {
 				return $parsed;
 			}
 
-			$clean[ $context ] = self::schedule_signature( $parsed );
+			$clean[ $context ] = $parsed;
 		}
 
 		return $clean;
@@ -672,7 +686,7 @@ class Policy_Transfer {
 	 * @return array<string, mixed>|\WP_Error Sanitized rule.
 	 */
 	private static function parse_asset_rule( array $row ) {
-		$clean = self::empty_asset_rule();
+		$clean = array();
 
 		foreach ( array( 'auto_update', 'patches_only', 'blocked' ) as $field ) {
 			if ( ! array_key_exists( $field, $row ) ) {
@@ -718,10 +732,7 @@ class Policy_Transfer {
 	 * @return array<string, bool>|\WP_Error Sanitized rule.
 	 */
 	private static function parse_translation_rule( array $row ) {
-		$clean = array(
-			'auto_update' => false,
-			'blocked'     => false,
-		);
+		$clean = array();
 
 		foreach ( array( 'auto_update', 'blocked' ) as $field ) {
 			if ( ! array_key_exists( $field, $row ) ) {
@@ -883,7 +894,7 @@ class Policy_Transfer {
 			}
 
 			$current_schedule  = self::schedule_signature( Updates_Cron::get_cron_options( $context ) );
-			$proposed_schedule = self::schedule_signature( $schedules[ $context ] );
+			$proposed_schedule = self::overlay_schedule( $current_schedule, $schedules[ $context ] );
 			if ( $current_schedule === $proposed_schedule ) {
 				continue;
 			}
@@ -904,7 +915,8 @@ class Policy_Transfer {
 		$conflicts         = array();
 		$unmatched         = array();
 
-		$plugins = isset( $document['plugins'] ) && is_array( $document['plugins'] ) ? $document['plugins'] : array();
+		$plugins          = isset( $document['plugins'] ) && is_array( $document['plugins'] ) ? $document['plugins'] : array();
+		$preserved_blocks = array();
 		foreach ( $plugins as $file => $rule ) {
 			if ( ! is_string( $file ) || ! is_array( $rule ) ) {
 				continue;
@@ -918,8 +930,30 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::plugin_rule_from_state( $file, $current, $plugin_delays );
-			self::classify_asset( 'plugin', $file, $local, $rule, $additions, $conflicts );
+			$local     = self::plugin_rule_from_state( $file, $current, $plugin_delays );
+			$effective = self::effective_plugin_rule( $file, $local, $rule, $plugins, $current, $plugin_delays, null, null );
+			if ( self::shared_block_was_preserved( $local, $rule, $effective ) ) {
+				$preserved_blocks[ self::plugin_block_id( $file ) ] = true;
+			}
+			self::classify_asset( 'plugin', $file, $local, $effective, $additions, $conflicts );
+		}
+
+		foreach ( array_keys( $preserved_blocks ) as $block_id ) {
+			if ( ! is_string( $block_id ) || '' === $block_id ) {
+				continue;
+			}
+
+			self::push_setting(
+				$settings,
+				'shared-block:' . $block_id,
+				sprintf(
+					/* translators: %s: plugin directory slug. */
+					__( 'Plugin block for %s', 'updatebee' ),
+					$block_id
+				),
+				__( 'Blocked', 'updatebee' ),
+				__( 'Blocked. This directory block stays until the policy covers every plugin in it.', 'updatebee' )
+			);
 		}
 
 		$themes = isset( $document['themes'] ) && is_array( $document['themes'] ) ? $document['themes'] : array();
@@ -937,7 +971,7 @@ class Policy_Transfer {
 			}
 
 			$local = self::theme_rule_from_state( $stylesheet, $current, $theme_delays );
-			self::classify_asset( 'theme', $stylesheet, $local, $rule, $additions, $conflicts );
+			self::classify_asset( 'theme', $stylesheet, $local, self::merge_rule( $local, $rule ), $additions, $conflicts );
 		}
 
 		$translations = isset( $document['translations'] ) && is_array( $document['translations'] ) ? $document['translations'] : array();
@@ -946,8 +980,9 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::translation_rule_from_state( $locale, $current );
-			if ( $local === $rule ) {
+			$local  = self::translation_rule_from_state( $locale, $current );
+			$merged = self::merge_rule( $local, $rule );
+			if ( $local === $merged ) {
 				continue;
 			}
 
@@ -955,7 +990,7 @@ class Policy_Transfer {
 				'kind'     => 'translation',
 				'id'       => $locale,
 				'current'  => self::translation_rule_label( $local ),
-				'proposed' => self::translation_rule_label( $rule ),
+				'proposed' => self::translation_rule_label( $merged ),
 			);
 
 			if ( ! $local['auto_update'] && ! $local['blocked'] ) {
@@ -984,6 +1019,11 @@ class Policy_Transfer {
 	 * @return array<string, mixed>|\WP_Error Summary, or an error.
 	 */
 	private static function apply_document( array $document, array $preview, array $choices ) {
+		$ready = self::require_conflict_choices( $preview, $choices );
+		if ( is_wp_error( $ready ) ) {
+			return $ready;
+		}
+
 		$changed = array();
 		$applied = array();
 		$kept    = array();
@@ -1004,9 +1044,15 @@ class Policy_Transfer {
 
 		$settings = isset( $preview['settings'] ) && is_array( $preview['settings'] ) ? $preview['settings'] : array();
 		foreach ( $settings as $row ) {
-			if ( is_array( $row ) && isset( $row['label'] ) && is_string( $row['label'] ) ) {
-				$changed[] = $row['label'];
+			if ( ! is_array( $row ) || ! isset( $row['label'], $row['id'] ) || ! is_string( $row['label'] ) || ! is_string( $row['id'] ) ) {
+				continue;
 			}
+
+			if ( str_starts_with( $row['id'], 'shared-block:' ) ) {
+				continue;
+			}
+
+			$changed[] = $row['label'];
 		}
 
 		$schedules = isset( $document['schedules'] ) && is_array( $document['schedules'] ) ? $document['schedules'] : array();
@@ -1015,12 +1061,22 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$current_schedule = self::schedule_signature( Updates_Cron::get_cron_options( $context ) );
-			if ( self::schedule_signature( $schedule ) === $current_schedule ) {
+			$current_schedule  = self::schedule_signature( Updates_Cron::get_cron_options( $context ) );
+			$proposed_schedule = self::overlay_schedule( $current_schedule, $schedule );
+			if ( $proposed_schedule === $current_schedule ) {
+				$next = Updates_Cron::get_next_cron_event( $context );
+				if ( false === $next || 0 === $next ) {
+					if ( ! Updates_Cron::set_cron_events( $context ) ) {
+						return self::save_failed();
+					}
+				}
 				continue;
 			}
 
-			Updates_Cron::save_cron_options( $context, $schedule );
+			$saved = Updates_Cron::save_cron_options( $context, $proposed_schedule );
+			if ( is_wp_error( $saved ) ) {
+				return $saved;
+			}
 		}
 
 		$conflict_index = self::conflict_index( $preview );
@@ -1028,6 +1084,7 @@ class Policy_Transfer {
 		$plugin_delays  = Table_Plugins::get_all_delay_settings();
 		$fresh          = self::current_options();
 		$lists          = self::list_state( $fresh );
+		$undo           = array();
 
 		foreach ( $plugin_rules as $file => $rule ) {
 			if ( ! is_string( $file ) || ! is_array( $rule ) ) {
@@ -1039,8 +1096,12 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::plugin_rule_from_state( $file, $fresh, $plugin_delays );
-			if ( $local === $rule ) {
+			$local     = self::plugin_rule_from_state( $file, $fresh, $plugin_delays );
+			$effective = self::effective_plugin_rule( $file, $local, $rule, $plugin_rules, $fresh, $plugin_delays, $choices, $conflict_index );
+			if ( $local === $effective ) {
+				if ( self::merge_rule( $local, $rule ) !== $local ) {
+					$kept[] = $file;
+				}
 				continue;
 			}
 
@@ -1050,11 +1111,12 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$written = self::write_plugin_rule( $file, $rule, $lists );
+			$written = self::write_plugin_rule( $file, $effective, $lists, $plugin_delays );
 			if ( is_wp_error( $written ) ) {
-				return $written;
+				return self::finish_failed_write( $undo, $written );
 			}
 
+			self::remember_table_write( $undo, 'plugin', $file, $plugin_delays, $effective );
 			$applied[] = $file;
 		}
 
@@ -1070,8 +1132,9 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::theme_rule_from_state( $stylesheet, $fresh, $theme_delays );
-			if ( $local === $rule ) {
+			$local     = self::theme_rule_from_state( $stylesheet, $fresh, $theme_delays );
+			$effective = self::merge_rule( $local, $rule );
+			if ( $local === $effective ) {
 				continue;
 			}
 
@@ -1081,11 +1144,12 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$written = self::write_theme_rule( $stylesheet, $rule, $lists );
+			$written = self::write_theme_rule( $stylesheet, $effective, $lists, $theme_delays );
 			if ( is_wp_error( $written ) ) {
-				return $written;
+				return self::finish_failed_write( $undo, $written );
 			}
 
+			self::remember_table_write( $undo, 'theme', $stylesheet, $theme_delays, $effective );
 			$applied[] = $stylesheet;
 		}
 
@@ -1095,8 +1159,9 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::translation_rule_from_state( $locale, $fresh );
-			if ( $local === $rule ) {
+			$local  = self::translation_rule_from_state( $locale, $fresh );
+			$merged = self::merge_rule( $local, $rule );
+			if ( $local === $merged ) {
 				continue;
 			}
 
@@ -1109,19 +1174,19 @@ class Policy_Transfer {
 			$lists['auto_update_translations'] = self::list_with_member(
 				$lists['auto_update_translations'],
 				$locale,
-				! empty( $rule['auto_update'] )
+				! empty( $merged['auto_update'] )
 			);
 			$lists['blocked_translations']     = self::list_with_member(
 				$lists['blocked_translations'],
 				$locale,
-				! empty( $rule['blocked'] )
+				! empty( $merged['blocked'] )
 			);
 			$applied[]                         = $locale;
 		}
 
 		$stored = self::store_lists( $lists, $fresh );
 		if ( is_wp_error( $stored ) ) {
-			return $stored;
+			return self::finish_failed_write( $undo, $stored );
 		}
 
 		$unmatched = isset( $preview['unmatched'] ) && is_array( $preview['unmatched'] ) ? $preview['unmatched'] : array();
@@ -1150,12 +1215,13 @@ class Policy_Transfer {
 	/**
 	 * Write one plugin rule into the working lists and the delay table.
 	 *
-	 * @param string                            $file  Plugin file.
-	 * @param array<string, mixed>              $rule  Policy rule.
-	 * @param array<string, array<int, string>> $lists Working lists.
+	 * @param string                              $file   Plugin file.
+	 * @param array<string, mixed>                $rule   Merged policy rule.
+	 * @param array<string, array<int, string>>   $lists  Working lists.
+	 * @param array<string, array<string, mixed>> $delays Delay rows captured before this apply.
 	 * @return true|\WP_Error True on success.
 	 */
-	private static function write_plugin_rule( string $file, array $rule, array &$lists ) {
+	private static function write_plugin_rule( string $file, array $rule, array &$lists, array $delays ) {
 		$lists['auto_update_plugins']         = self::list_with_member( $lists['auto_update_plugins'], $file, ! empty( $rule['auto_update'] ) );
 		$lists['auto_update_plugins_patches'] = self::list_with_member( $lists['auto_update_plugins_patches'], $file, ! empty( $rule['patches_only'] ) );
 		$block_id                             = self::plugin_block_id( $file );
@@ -1163,21 +1229,28 @@ class Policy_Transfer {
 			$lists['blocked_plugins'] = self::list_with_member( $lists['blocked_plugins'], $block_id, ! empty( $rule['blocked'] ) );
 		}
 
-		$delay       = array_key_exists( 'delay_days', $rule ) && is_int( $rule['delay_days'] ) ? $rule['delay_days'] : null;
-		$local       = Table_Plugins::get_all_delay_settings();
-		$local_delay = isset( $local[ $file ]['delay_days'] ) && is_int( $local[ $file ]['delay_days'] ) ? $local[ $file ]['delay_days'] : null;
+		$delay       = self::rule_delay( $rule );
+		$local_delay = self::snapshot_delay( $delays, $file );
+		$delay_saved = false;
 		if ( $local_delay !== $delay ) {
 			$saved = Table_Plugins::save_delay_settings( $file, $delay );
 			if ( is_wp_error( $saved ) ) {
 				return self::save_failed();
 			}
+			$delay_saved = true;
 		}
 
-		$allow       = true === ( $rule['allow_untested'] ?? null ) ? true : null;
-		$local_allow = ! empty( $local[ $file ]['allow_untested'] ) ? true : null;
+		$allow       = self::rule_allow( $rule );
+		$local_allow = self::snapshot_allow( $delays, $file );
 		if ( $local_allow !== $allow ) {
 			$saved = Table_Plugins::save_untested_setting( $file, $allow );
 			if ( is_wp_error( $saved ) ) {
+				if ( $delay_saved ) {
+					$restored = Table_Plugins::save_delay_settings( $file, $local_delay );
+					if ( is_wp_error( $restored ) ) {
+						return self::save_failed();
+					}
+				}
 				return self::save_failed();
 			}
 		}
@@ -1188,12 +1261,13 @@ class Policy_Transfer {
 	/**
 	 * Write one theme rule into the working lists and the delay table.
 	 *
-	 * @param string                            $stylesheet Theme stylesheet.
-	 * @param array<string, mixed>              $rule       Policy rule.
-	 * @param array<string, array<int, string>> $lists Working lists.
+	 * @param string                              $stylesheet Theme stylesheet.
+	 * @param array<string, mixed>                $rule       Merged policy rule.
+	 * @param array<string, array<int, string>>   $lists      Working lists.
+	 * @param array<string, array<string, mixed>> $delays     Delay rows captured before this apply.
 	 * @return true|\WP_Error True on success.
 	 */
-	private static function write_theme_rule( string $stylesheet, array $rule, array &$lists ) {
+	private static function write_theme_rule( string $stylesheet, array $rule, array &$lists, array $delays ) {
 		$lists['auto_update_themes']         = self::list_with_member( $lists['auto_update_themes'], $stylesheet, ! empty( $rule['auto_update'] ) );
 		$lists['auto_update_themes_patches'] = self::list_with_member( $lists['auto_update_themes_patches'], $stylesheet, ! empty( $rule['patches_only'] ) );
 		$block_id                            = self::theme_block_id( $stylesheet );
@@ -1201,21 +1275,28 @@ class Policy_Transfer {
 			$lists['blocked_themes'] = self::list_with_member( $lists['blocked_themes'], $block_id, ! empty( $rule['blocked'] ) );
 		}
 
-		$delay       = array_key_exists( 'delay_days', $rule ) && is_int( $rule['delay_days'] ) ? $rule['delay_days'] : null;
-		$local       = Table_Themes::get_all_delay_settings();
-		$local_delay = isset( $local[ $stylesheet ]['delay_days'] ) && is_int( $local[ $stylesheet ]['delay_days'] ) ? $local[ $stylesheet ]['delay_days'] : null;
+		$delay       = self::rule_delay( $rule );
+		$local_delay = self::snapshot_delay( $delays, $stylesheet );
+		$delay_saved = false;
 		if ( $local_delay !== $delay ) {
 			$saved = Table_Themes::save_delay_settings( $stylesheet, $delay );
 			if ( is_wp_error( $saved ) ) {
 				return self::save_failed();
 			}
+			$delay_saved = true;
 		}
 
-		$allow       = true === ( $rule['allow_untested'] ?? null ) ? true : null;
-		$local_allow = ! empty( $local[ $stylesheet ]['allow_untested'] ) ? true : null;
+		$allow       = self::rule_allow( $rule );
+		$local_allow = self::snapshot_allow( $delays, $stylesheet );
 		if ( $local_allow !== $allow ) {
 			$saved = Table_Themes::save_untested_setting( $stylesheet, $allow );
 			if ( is_wp_error( $saved ) ) {
+				if ( $delay_saved ) {
+					$restored = Table_Themes::save_delay_settings( $stylesheet, $local_delay );
+					if ( is_wp_error( $restored ) ) {
+						return self::save_failed();
+					}
+				}
 				return self::save_failed();
 			}
 		}
@@ -1441,21 +1522,6 @@ class Policy_Transfer {
 	}
 
 	/**
-	 * Blank plugin or theme rule.
-	 *
-	 * @return array<string, mixed> Rule.
-	 */
-	private static function empty_asset_rule(): array {
-		return array(
-			'auto_update'    => false,
-			'patches_only'   => false,
-			'blocked'        => false,
-			'delay_days'     => null,
-			'allow_untested' => null,
-		);
-	}
-
-	/**
 	 * Whether a plugin or theme rule changes nothing on its own.
 	 *
 	 * @param array<string, mixed> $rule Rule.
@@ -1483,9 +1549,13 @@ class Policy_Transfer {
 		$parts = array();
 		if ( ! empty( $rule['blocked'] ) ) {
 			$parts[] = __( 'Blocked', 'updatebee' );
-		} elseif ( ! empty( $rule['patches_only'] ) ) {
+		}
+
+		if ( ! empty( $rule['patches_only'] ) ) {
 			$parts[] = __( 'Patches only', 'updatebee' );
-		} elseif ( ! empty( $rule['auto_update'] ) ) {
+		}
+
+		if ( ! empty( $rule['auto_update'] ) ) {
 			$parts[] = __( 'Auto-update', 'updatebee' );
 		}
 
@@ -1503,7 +1573,7 @@ class Policy_Transfer {
 	/**
 	 * Display label for a translation rule.
 	 *
-	 * @param array<string, bool> $rule Rule.
+	 * @param array<string, mixed> $rule Rule.
 	 * @return string Label.
 	 */
 	private static function translation_rule_label( array $rule ): string {
@@ -1544,7 +1614,7 @@ class Policy_Transfer {
 			return __( 'Patches only', 'updatebee' );
 		}
 
-		if ( 'on' === self::on_off_value( $options, $singular . '_auto_updates_custom' ) ) {
+		if ( 'on' === self::on_off_value( $options, $singular . '_auto_updates' ) && 'on' === self::on_off_value( $options, $singular . '_auto_updates_custom' ) ) {
 			if ( 'plugin' === $singular ) {
 				return __( 'Choose per plugin', 'updatebee' );
 			}
@@ -1686,41 +1756,27 @@ class Policy_Transfer {
 					$time
 				);
 			case 'daily':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Daily at %s', 'updatebee' ),
-					$time
-				);
+				return self::daily_schedule_label( $schedule, $time );
 			case 'hourly':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Hourly at %s', 'updatebee' ),
-					$time
-				);
+				/* translators: %s: time. */
+				$hourly = __( 'Hourly at %s', 'updatebee' );
+				return self::subdaily_schedule_label( $hourly, $schedule, $time );
 			case 'two-hours':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Every two hours at %s', 'updatebee' ),
-					$time
-				);
+				/* translators: %s: time. */
+				$two_hours = __( 'Every two hours at %s', 'updatebee' );
+				return self::subdaily_schedule_label( $two_hours, $schedule, $time );
 			case 'three-hours':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Every three hours at %s', 'updatebee' ),
-					$time
-				);
+				/* translators: %s: time. */
+				$three_hours = __( 'Every three hours at %s', 'updatebee' );
+				return self::subdaily_schedule_label( $three_hours, $schedule, $time );
 			case 'six-hours':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Every six hours at %s', 'updatebee' ),
-					$time
-				);
+				/* translators: %s: time. */
+				$six_hours = __( 'Every six hours at %s', 'updatebee' );
+				return self::subdaily_schedule_label( $six_hours, $schedule, $time );
 			case 'twelve-hours':
-				return sprintf(
-					/* translators: %s: time. */
-					__( 'Every twelve hours at %s', 'updatebee' ),
-					$time
-				);
+				/* translators: %s: time. */
+				$twelve_hours = __( 'Every twelve hours at %s', 'updatebee' );
+				return self::subdaily_schedule_label( $twelve_hours, $schedule, $time );
 			default:
 				return sprintf(
 					/* translators: 1: schedule slug, 2: time. */
@@ -2002,6 +2058,396 @@ class Policy_Transfer {
 		}
 
 		return array_values( array_unique( $clean ) );
+	}
+
+	/**
+	 * JSON for a policy download, rejected when import would refuse it.
+	 *
+	 * @param array<string, mixed> $document Policy document.
+	 * @return string|\WP_Error Encoded document, or an error.
+	 */
+	private static function encode_document( array $document ) {
+		$encoded = wp_json_encode( $document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		if ( ! is_string( $encoded ) ) {
+			return new \WP_Error( 'updatebee_policy_export_failed', __( 'Policy could not be exported.', 'updatebee' ) );
+		}
+
+		foreach ( array( 'plugins', 'themes', 'translations' ) as $section ) {
+			$count = isset( $document[ $section ] ) && is_array( $document[ $section ] ) ? count( $document[ $section ] ) : 0;
+			if ( $count > Settings_Transfer::MAX_LIST || strlen( $encoded ) > Settings_Transfer::MAX_BYTES ) {
+				return new \WP_Error(
+					'updatebee_policy_too_large',
+					__( 'This policy cannot be transferred because it exceeds the import limit.', 'updatebee' )
+				);
+			}
+		}
+
+		return $encoded;
+	}
+
+	/**
+	 * Copy supplied schedule fields onto the destination schedule.
+	 *
+	 * @param array<string, mixed> $current  Destination schedule.
+	 * @param array<string, mixed> $supplied Fields present in the policy.
+	 * @return array<string, mixed> Complete schedule.
+	 */
+	private static function overlay_schedule( array $current, array $supplied ): array {
+		foreach ( $supplied as $field => $value ) {
+			if ( is_string( $field ) ) {
+				$current[ $field ] = $value;
+			}
+		}
+
+		return self::schedule_signature( $current );
+	}
+
+	/**
+	 * Copy supplied rule fields onto a destination rule.
+	 *
+	 * Omitted fields stay as they are. An explicit null or false replaces the destination value.
+	 *
+	 * @param array<string, mixed> $local    Destination rule.
+	 * @param array<string, mixed> $supplied Fields present in the policy.
+	 * @return array<string, mixed> Merged rule.
+	 */
+	private static function merge_rule( array $local, array $supplied ): array {
+		foreach ( $supplied as $field => $value ) {
+			if ( is_string( $field ) ) {
+				$local[ $field ] = $value;
+			}
+		}
+
+		return $local;
+	}
+
+	/**
+	 * Plugin rule after a shared directory block is taken into account.
+	 *
+	 * @param string                                    $file      Plugin file.
+	 * @param array<string, mixed>                      $local     Destination rule.
+	 * @param array<string, mixed>                      $supplied  Fields present in the policy.
+	 * @param array<string, mixed>                      $rules     Policy plugin rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices  Keep or accept choices, or null during preview.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts, or null during preview.
+	 * @return array<string, mixed> Rule to compare or save.
+	 */
+	private static function effective_plugin_rule( string $file, array $local, array $supplied, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
+		$merged = self::merge_rule( $local, $supplied );
+		if ( ! empty( $merged['blocked'] ) || empty( $local['blocked'] ) ) {
+			return $merged;
+		}
+
+		$block_id = self::plugin_block_id( $file );
+		if ( '' === $block_id || self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+			return $merged;
+		}
+
+		$merged['blocked'] = true;
+		return $merged;
+	}
+
+	/**
+	 * Whether an unblock request left the shared directory block in place.
+	 *
+	 * @param array<string, mixed> $local     Destination rule.
+	 * @param array<string, mixed> $supplied  Fields present in the policy.
+	 * @param array<string, mixed> $effective Rule after the shared-block check.
+	 * @return bool True when the policy asked to unblock and the block stayed.
+	 */
+	private static function shared_block_was_preserved( array $local, array $supplied, array $effective ): bool {
+		return ! empty( $local['blocked'] )
+			&& array_key_exists( 'blocked', $supplied )
+			&& false === $supplied['blocked']
+			&& ! empty( $effective['blocked'] );
+	}
+
+	/**
+	 * Whether every installed plugin that shares a block key is unblocked by this policy.
+	 *
+	 * @param string                                    $block_id  Directory block key.
+	 * @param array<string, mixed>                      $rules     Policy plugin rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the shared key can be removed.
+	 */
+	private static function shared_block_can_clear( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		$members = array();
+		foreach ( self::installed_plugin_files() as $file ) {
+			if ( self::plugin_block_id( $file ) === $block_id ) {
+				$members[] = $file;
+			}
+		}
+
+		if ( count( $members ) <= 1 ) {
+			return true;
+		}
+
+		foreach ( $members as $file ) {
+			if ( ! isset( $rules[ $file ] ) || ! is_array( $rules[ $file ] ) ) {
+				return false;
+			}
+
+			$local  = self::plugin_rule_from_state( $file, $options, $delays );
+			$merged = self::merge_rule( $local, $rules[ $file ] );
+			if ( ! empty( $merged['blocked'] ) ) {
+				return false;
+			}
+
+			if ( is_array( $conflicts ) && isset( $conflicts[ 'plugin:' . $file ] ) ) {
+				$choice = is_array( $choices ) ? ( $choices['plugins'][ $file ] ?? '' ) : '';
+				if ( 'accept' !== $choice ) {
+					return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Require an explicit keep or accept choice for every preview conflict.
+	 *
+	 * @param array<string, mixed>                 $preview Preview payload.
+	 * @param array<string, array<string, string>> $choices Posted choices.
+	 * @return true|\WP_Error True when every conflict has a choice.
+	 */
+	private static function require_conflict_choices( array $preview, array $choices ) {
+		$rows = isset( $preview['conflicts'] ) && is_array( $preview['conflicts'] ) ? $preview['conflicts'] : array();
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['kind'], $row['id'] ) || ! is_string( $row['kind'] ) || ! is_string( $row['id'] ) ) {
+				continue;
+			}
+
+			$group  = $row['kind'] . 's';
+			$choice = isset( $choices[ $group ][ $row['id'] ] ) ? $choices[ $group ][ $row['id'] ] : '';
+			if ( 'keep' !== $choice && 'accept' !== $choice ) {
+				return self::preview_required();
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Remember a table row so a later failure can restore it.
+	 *
+	 * @param array<int, array<string, mixed>>    $undo     Restore stack.
+	 * @param string                              $kind     plugin or theme.
+	 * @param string                              $id       Asset id.
+	 * @param array<string, array<string, mixed>> $delays   Delay rows from before this apply.
+	 * @param array<string, mixed>                $rule     Rule that was written.
+	 */
+	private static function remember_table_write( array &$undo, string $kind, string $id, array $delays, array $rule ): void {
+		$delay = self::rule_delay( $rule );
+		$allow = self::rule_allow( $rule );
+		if ( self::snapshot_delay( $delays, $id ) === $delay && self::snapshot_allow( $delays, $id ) === $allow ) {
+			return;
+		}
+
+		$undo[] = array(
+			'kind'  => $kind,
+			'id'    => $id,
+			'delay' => self::snapshot_delay( $delays, $id ),
+			'allow' => self::snapshot_allow( $delays, $id ),
+		);
+	}
+
+	/**
+	 * Restore table rows written earlier in this apply, then return the original error.
+	 *
+	 * @param array<int, array<string, mixed>> $undo  Restore stack.
+	 * @param \WP_Error                        $error Error that stopped the apply.
+	 * @return \WP_Error The original error, or a save error when rollback fails.
+	 */
+	private static function finish_failed_write( array $undo, \WP_Error $error ) {
+		$rolled = self::rollback_table_writes( $undo );
+		if ( is_wp_error( $rolled ) ) {
+			return $rolled;
+		}
+
+		return $error;
+	}
+
+	/**
+	 * Restore delay and untested values written during this apply.
+	 *
+	 * @param array<int, array<string, mixed>> $undo Restore stack.
+	 * @return true|\WP_Error True when every row is restored.
+	 */
+	private static function rollback_table_writes( array $undo ) {
+		foreach ( array_reverse( $undo ) as $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['kind'], $row['id'] ) || ! is_string( $row['kind'] ) || ! is_string( $row['id'] ) ) {
+				return self::save_failed();
+			}
+
+			$delay = array_key_exists( 'delay', $row ) && is_int( $row['delay'] ) ? $row['delay'] : null;
+			$allow = true === ( $row['allow'] ?? null ) ? true : null;
+			if ( 'theme' === $row['kind'] ) {
+				$saved_delay = Table_Themes::save_delay_settings( $row['id'], $delay );
+				$saved_allow = Table_Themes::save_untested_setting( $row['id'], $allow );
+			} else {
+				$saved_delay = Table_Plugins::save_delay_settings( $row['id'], $delay );
+				$saved_allow = Table_Plugins::save_untested_setting( $row['id'], $allow );
+			}
+
+			if ( is_wp_error( $saved_delay ) || is_wp_error( $saved_allow ) ) {
+				return self::save_failed();
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Delay value stored on a rule.
+	 *
+	 * @param array<string, mixed> $rule Rule.
+	 * @return int|null Delay days, or null to inherit.
+	 */
+	private static function rule_delay( array $rule ): ?int {
+		return array_key_exists( 'delay_days', $rule ) && is_int( $rule['delay_days'] ) ? $rule['delay_days'] : null;
+	}
+
+	/**
+	 * Untested-update value stored on a rule.
+	 *
+	 * @param array<string, mixed> $rule Rule.
+	 * @return true|null True to allow, or null to inherit.
+	 */
+	private static function rule_allow( array $rule ): ?bool {
+		return true === ( $rule['allow_untested'] ?? null ) ? true : null;
+	}
+
+	/**
+	 * Delay from a snapshot row.
+	 *
+	 * @param array<string, array<string, mixed>> $delays Delay rows.
+	 * @param string                              $id     Asset id.
+	 * @return int|null Delay days.
+	 */
+	private static function snapshot_delay( array $delays, string $id ): ?int {
+		return isset( $delays[ $id ]['delay_days'] ) && is_int( $delays[ $id ]['delay_days'] ) ? $delays[ $id ]['delay_days'] : null;
+	}
+
+	/**
+	 * Untested-update flag from a snapshot row.
+	 *
+	 * @param array<string, array<string, mixed>> $delays Delay rows.
+	 * @param string                              $id     Asset id.
+	 * @return true|null True when the row allows untested updates.
+	 */
+	private static function snapshot_allow( array $delays, string $id ): ?bool {
+		return ! empty( $delays[ $id ]['allow_untested'] ) ? true : null;
+	}
+
+	/**
+	 * Daily label, including the weekdays the schedule skips.
+	 *
+	 * @param array<string, mixed> $schedule Schedule fields.
+	 * @param string               $time     Clock label.
+	 * @return string Description.
+	 */
+	private static function daily_schedule_label( array $schedule, string $time ): string {
+		$excluded = self::weekday_list_label( self::schedule_day_numbers( $schedule ) );
+		if ( '' === $excluded ) {
+			return sprintf(
+				/* translators: %s: time. */
+				__( 'Daily at %s', 'updatebee' ),
+				$time
+			);
+		}
+
+		return sprintf(
+			/* translators: 1: time, 2: weekdays that are skipped. */
+			__( 'Daily at %1$s, except %2$s', 'updatebee' ),
+			$time,
+			$excluded
+		);
+	}
+
+	/**
+	 * Sub-daily label, including the weekdays the schedule runs.
+	 *
+	 * @param string               $pattern  Translated pattern with one time placeholder.
+	 * @param array<string, mixed> $schedule Schedule fields.
+	 * @param string               $time     Clock label.
+	 * @return string Description.
+	 */
+	private static function subdaily_schedule_label( string $pattern, array $schedule, string $time ): string {
+		$base     = sprintf( $pattern, $time );
+		$included = self::weekday_list_label( self::schedule_day_numbers( $schedule ) );
+		if ( '' === $included ) {
+			return $base;
+		}
+
+		return sprintf(
+			/* translators: 1: schedule description, 2: weekdays the schedule runs. */
+			__( '%1$s on %2$s', 'updatebee' ),
+			$base,
+			$included
+		);
+	}
+
+	/**
+	 * Weekday numbers stored on a schedule.
+	 *
+	 * @param array<string, mixed> $schedule Schedule fields.
+	 * @return array<int, int> Days numbered 1 (Sunday) through 7 (Saturday).
+	 */
+	private static function schedule_day_numbers( array $schedule ): array {
+		$days = array();
+		if ( isset( $schedule['days_list'] ) && is_array( $schedule['days_list'] ) ) {
+			foreach ( $schedule['days_list'] as $day ) {
+				if ( is_int( $day ) && $day >= 1 && $day <= 7 ) {
+					$days[] = $day;
+				}
+			}
+		}
+
+		$days = array_values( array_unique( $days ) );
+		sort( $days );
+
+		return $days;
+	}
+
+	/**
+	 * Comma-separated weekday names for a day-number list.
+	 *
+	 * @param array<int, int> $days Day numbers.
+	 * @return string Weekday list, or an empty string.
+	 */
+	private static function weekday_list_label( array $days ): string {
+		$slugs  = array(
+			1 => 'sunday',
+			2 => 'monday',
+			3 => 'tuesday',
+			4 => 'wednesday',
+			5 => 'thursday',
+			6 => 'friday',
+			7 => 'saturday',
+		);
+		$labels = array();
+		foreach ( $days as $day ) {
+			if ( isset( $slugs[ $day ] ) ) {
+				$labels[] = self::weekday_label( $slugs[ $day ] );
+			}
+		}
+
+		return implode( ', ', $labels );
+	}
+
+	/**
+	 * Ask the user to preview again before a stale apply can finish.
+	 *
+	 * @return \WP_Error Preview error.
+	 */
+	private static function preview_required(): \WP_Error {
+		return new \WP_Error( 'updatebee_policy_preview_required', __( 'Preview this policy again before importing it.', 'updatebee' ) );
 	}
 
 	/**

@@ -178,23 +178,29 @@ class Updates_Cron {
 	 *
 	 * @param string               $context plugins|themes|core.
 	 * @param array<string, mixed> $options Options to save.
+	 * @return true|\WP_Error True when the replacement event is scheduled.
 	 */
-	public static function save_cron_options( string $context, array $options ): void {
+	public static function save_cron_options( string $context, array $options ) {
 		$key = self::get_option_key( $context );
 		update_site_option( $key, $options );
-		self::set_cron_events( $context );
+		if ( ! self::set_cron_events( $context ) ) {
+			return new \WP_Error( 'updatebee_cron_schedule_failed', __( 'The update schedule could not be saved.', 'updatebee' ) );
+		}
+
+		return true;
 	}
 
 	/**
 	 * Apply saved schedule to WordPress cron for one context.
 	 *
 	 * @param string $context plugins|themes|core.
+	 * @return bool True when the replacement event is scheduled.
 	 */
-	public static function set_cron_events( string $context ): void {
+	public static function set_cron_events( string $context ): bool {
 		$options = self::get_cron_options( $context );
 		$hook    = self::get_cron_hook( $context );
 
-		Schedules::set_cron_events( $options, $hook );
+		return Schedules::set_cron_events( $options, $hook );
 	}
 
 	/**

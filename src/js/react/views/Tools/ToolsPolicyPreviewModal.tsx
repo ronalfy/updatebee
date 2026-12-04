@@ -59,8 +59,15 @@ type ToolsPolicyPreviewModalProps = {
 
 const choiceKey = ( row: PolicyItemRow ): string => `${ row.kind }:${ row.id }`;
 
-const choiceDomId = ( row: PolicyItemRow, suffix: PolicyChoice ): string =>
-	`${ row.kind }-${ row.id }-${ suffix }`.replace( /[^A-Za-z0-9_-]/g, '-' );
+const choiceDomId = (
+	row: PolicyItemRow,
+	suffix: PolicyChoice,
+	index: number
+): string =>
+	`${ row.kind }-${ index }-${ row.id }-${ suffix }`.replace(
+		/[^A-Za-z0-9_-]/g,
+		'-'
+	);
 
 const kindLabel = (
 	kind: PolicyItemRow[ 'kind' ] | PolicyUnmatchedRow[ 'kind' ]
@@ -190,7 +197,7 @@ const ToolsPolicyPreviewModal = ( props: ToolsPolicyPreviewModalProps ) => {
 										'updatebee'
 									) }
 								</h3>
-								{ preview.conflicts.map( ( row ) => {
+								{ preview.conflicts.map( ( row, index ) => {
 									const selected =
 										choices[
 											`${ row.kind }s` as keyof PolicyChoices
@@ -225,13 +232,15 @@ const ToolsPolicyPreviewModal = ( props: ToolsPolicyPreviewModalProps ) => {
 											<label
 												htmlFor={ choiceDomId(
 													row,
-													'keep'
+													'keep',
+													index
 												) }
 											>
 												<input
 													id={ choiceDomId(
 														row,
-														'keep'
+														'keep',
+														index
 													) }
 													type="radio"
 													name={ choiceKey( row ) }
@@ -250,13 +259,15 @@ const ToolsPolicyPreviewModal = ( props: ToolsPolicyPreviewModalProps ) => {
 											<label
 												htmlFor={ choiceDomId(
 													row,
-													'accept'
+													'accept',
+													index
 												) }
 											>
 												<input
 													id={ choiceDomId(
 														row,
-														'accept'
+														'accept',
+														index
 													) }
 													type="radio"
 													name={ choiceKey( row ) }

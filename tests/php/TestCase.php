@@ -36,6 +36,19 @@ abstract class TestCase extends PHPUnitTestCase {
 		// Patchwork keeps a function defined once any test stubs it, so later tests need a default.
 		MonkeyFunctions\when( 'get_theme_root' )->justReturn( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/themes' : '' );
 		MonkeyFunctions\when( 'wp_get_theme' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_json_encode' )->alias(
+			static function ( $data, $flags = 0, $depth = 512 ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Unit tests run without WordPress loaded.
+				$encoded = json_encode( $data, (int) $flags, (int) $depth );
+				return is_string( $encoded ) ? $encoded : false;
+			}
+		);
+		MonkeyFunctions\when( 'sanitize_text_field' )->alias(
+			static function ( $value ) {
+				return is_scalar( $value ) ? trim( (string) $value ) : '';
+			}
+		);
+		MonkeyFunctions\when( 'get_current_user_id' )->justReturn( 1 );
 		MonkeyFunctions\when( 'wp_http_validate_url' )->alias(
 			static function ( $url ) {
 				if ( ! is_string( $url ) ) {
