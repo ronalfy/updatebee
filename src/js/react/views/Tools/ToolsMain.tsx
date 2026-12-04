@@ -17,6 +17,11 @@ import ToolsFooter, {
 } from './ToolsFooter';
 import ToolsHideImporterModal from './ToolsHideImporterModal';
 import ToolsMigrateModal from './ToolsMigrateModal';
+import ToolsPolicyPreviewModal, {
+	type PolicyChoices,
+	type PolicyPreview,
+	type PolicySummary,
+} from './ToolsPolicyPreviewModal';
 
 type ToolsAction =
 	| 'forceUpdates'
@@ -26,7 +31,9 @@ type ToolsAction =
 	| 'hideEum'
 	| 'migrateCau'
 	| 'hideCau'
-	| 'importSettings';
+	| 'importSettings'
+	| 'previewPolicy'
+	| 'applyPolicy';
 
 type ImporterKey = 'eum' | 'cau';
 
@@ -99,7 +106,13 @@ const ToolsMain = () => {
 	);
 	const [ importFile, setImportFile ] = useState< File | null >( null );
 	const [ forceUpdatesOpen, setForceUpdatesOpen ] = useState( false );
+	const [ policyPreview, setPolicyPreview ] =
+		useState< PolicyPreview | null >( null );
+	const [ policySummary, setPolicySummary ] =
+		useState< PolicySummary | null >( null );
+	const [ policyFile, setPolicyFile ] = useState< File | null >( null );
 	const fileInputRef = useRef< HTMLInputElement >( null );
+	const policyFileInputRef = useRef< HTMLInputElement >( null );
 
 	const isBusy = null !== activeAction;
 	const isMigrating =
@@ -482,6 +495,183 @@ const ToolsMain = () => {
 			} );
 	}, [ importFile, isBusy, showSnackbar ] );
 
+	/**
+	 * Download the policy JSON file.
+	 */
+	const handleExportPolicy = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		const params = new URLSearchParams( {
+			action: 'updatebee_export_policy',
+			nonce: updatebeeTools.exportPolicyNonce,
+		} );
+		window.location.assign( `${ ajaxurl }?${ params.toString() }` );
+	};
+
+	/**
+	 * Open the policy file picker.
+	 */
+	const handleChoosePolicyFile = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		policyFileInputRef.current?.click();
+	};
+
+	/**
+	 * Upload a policy file for a preview that does not change the site.
+	 *
+	 * @param event File input change event.
+	 */
+	const handlePolicyFileSelected = (
+		event: ChangeEvent< HTMLInputElement >
+	) => {
+		const file = event.target.files?.[ 0 ] ?? null;
+		event.target.value = '';
+		if ( ! file || isBusy ) {
+			return;
+		}
+
+		if ( file.size < 1 || file.size > MAX_SETTINGS_FILE_BYTES ) {
+			showSnackbar(
+				__( 'Policy file was rejected.', 'updatebee' ),
+				'error'
+			);
+			return;
+		}
+
+		setActiveAction( 'previewPolicy' );
+		setPolicyFile( file );
+		setPolicySummary( null );
+		const body = new FormData();
+		body.append( 'action', 'updatebee_preview_policy' );
+		body.append( 'nonce', updatebeeTools.previewPolicyNonce );
+		body.append( 'settings_file', file );
+
+		axios
+			.post( ajaxurl, body )
+			.then( ( response ) => {
+				const payload: unknown = response.data;
+				if (
+					! payload ||
+					'object' !== typeof payload ||
+					! ( 'success' in payload ) ||
+					true !== payload.success ||
+					! ( 'data' in payload ) ||
+					! payload.data ||
+					'object' !== typeof payload.data
+				) {
+					const data =
+						payload &&
+						'object' === typeof payload &&
+						'data' in payload
+							? payload.data
+							: undefined;
+					showSnackbar(
+						getWpAjaxErrorMessage( data ) ||
+							__( 'Policy file was rejected.', 'updatebee' ),
+						'error'
+					);
+					setPolicyFile( null );
+					return;
+				}
+
+				setPolicyPreview( payload.data as PolicyPreview );
+			} )
+			.catch( () => {
+				showSnackbar(
+					__( 'Policy file was rejected.', 'updatebee' ),
+					'error'
+				);
+				setPolicyFile( null );
+			} )
+			.finally( () => {
+				setActiveAction( null );
+			} );
+	};
+
+	/**
+	 * Close the policy preview without saving.
+	 */
+	const handleClosePolicy = useCallback( () => {
+		if ( 'applyPolicy' === activeAction ) {
+			return;
+		}
+
+		setPolicyPreview( null );
+		setPolicySummary( null );
+		setPolicyFile( null );
+	}, [ activeAction ] );
+
+	/**
+	 * Apply the previewed policy with the selected conflict choices.
+	 *
+	 * @param choices Keep or accept for each conflict.
+	 * @return True when the apply request succeeds.
+	 */
+	const handleApplyPolicy = useCallback(
+		( choices: PolicyChoices ): Promise< boolean > => {
+			if ( ! policyFile || isBusy ) {
+				return Promise.resolve( false );
+			}
+
+			setActiveAction( 'applyPolicy' );
+			const body = new FormData();
+			body.append( 'action', 'updatebee_apply_policy' );
+			body.append( 'nonce', updatebeeTools.applyPolicyNonce );
+			body.append( 'settings_file', policyFile );
+			body.append( 'choices', JSON.stringify( choices ) );
+
+			return axios
+				.post( ajaxurl, body )
+				.then( ( response ) => {
+					const payload: unknown = response.data;
+					if (
+						! payload ||
+						'object' !== typeof payload ||
+						! ( 'success' in payload ) ||
+						true !== payload.success ||
+						! ( 'data' in payload ) ||
+						! payload.data ||
+						'object' !== typeof payload.data
+					) {
+						const data =
+							payload &&
+							'object' === typeof payload &&
+							'data' in payload
+								? payload.data
+								: undefined;
+						showSnackbar(
+							getWpAjaxErrorMessage( data ) ||
+								__(
+									'Policy could not be imported.',
+									'updatebee'
+								),
+							'error'
+						);
+						return false;
+					}
+
+					setPolicySummary( payload.data as PolicySummary );
+					return true;
+				} )
+				.catch( () => {
+					showSnackbar(
+						__( 'Policy could not be imported.', 'updatebee' ),
+						'error'
+					);
+					return false;
+				} )
+				.finally( () => {
+					setActiveAction( null );
+				} );
+		},
+		[ isBusy, policyFile, showSnackbar ]
+	);
+
 	const importCopy = importFile
 		? sprintf(
 				/* translators: 1: Plugin name. 2: File name. */
@@ -621,6 +811,50 @@ const ToolsMain = () => {
 								onClick={ handleChooseImportFile }
 							>
 								{ __( 'Import settings', 'updatebee' ) }
+							</Button>
+						</p>
+					</Card.Content>
+				</Card.Root>
+
+				<Card.Root className="updatebee-tools-card">
+					<Card.Header>
+						<Card.Title>
+							{ __( 'Import and Export Policy', 'updatebee' ) }
+						</Card.Title>
+					</Card.Header>
+					<Card.Content className="updatebee-tools-card-content">
+						<p className="updatebee-tools-card-description">
+							{ __(
+								'Copy update rules to another site. Notification settings, branding, notes, and one-off version skips stay on each site.',
+								'updatebee'
+							) }
+						</p>
+						<input
+							ref={ policyFileInputRef }
+							className="updatebee-tools-file-input"
+							type="file"
+							accept=".json,application/json"
+							onChange={ handlePolicyFileSelected }
+						/>
+						<p className="updatebee-tools-card-actions">
+							<Button
+								variant="solid"
+								disabled={ isBusy }
+								onClick={ handleExportPolicy }
+							>
+								{ __( 'Export policy', 'updatebee' ) }
+							</Button>
+							<Button
+								variant="outline"
+								loading={ 'previewPolicy' === activeAction }
+								loadingAnnouncement={ __(
+									'Previewing policy…',
+									'updatebee'
+								) }
+								disabled={ isBusy }
+								onClick={ handleChoosePolicyFile }
+							>
+								{ __( 'Import policy', 'updatebee' ) }
 							</Button>
 						</p>
 					</Card.Content>
@@ -769,6 +1003,14 @@ const ToolsMain = () => {
 				confirmLabel={ __( 'Import settings', 'updatebee' ) }
 				onClose={ handleCloseImport }
 				onMigrate={ handleConfirmImport }
+			/>
+			<ToolsPolicyPreviewModal
+				isOpen={ null !== policyPreview || null !== policySummary }
+				isApplying={ 'applyPolicy' === activeAction }
+				preview={ policyPreview }
+				summary={ policySummary }
+				onClose={ handleClosePolicy }
+				onApply={ handleApplyPolicy }
 			/>
 		</div>
 	);

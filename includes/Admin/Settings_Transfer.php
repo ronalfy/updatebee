@@ -62,17 +62,17 @@ class Settings_Transfer {
 	/**
 	 * Maximum uploaded file size in bytes.
 	 */
-	private const MAX_BYTES = 1048576;
+	public const MAX_BYTES = 1048576;
 
 	/**
 	 * Maximum JSON nesting depth.
 	 */
-	private const MAX_DEPTH = 8;
+	public const MAX_DEPTH = 8;
 
 	/**
 	 * Maximum items in a list or map.
 	 */
-	private const MAX_LIST = 500;
+	public const MAX_LIST = 500;
 
 	/**
 	 * Maximum email addresses in one list.
@@ -82,7 +82,7 @@ class Settings_Transfer {
 	/**
 	 * Maximum day count stored for delays and log retention.
 	 */
-	private const MAX_DAYS = 3650;
+	public const MAX_DAYS = 3650;
 
 	/**
 	 * Maximum note or keyword text length.
@@ -224,7 +224,7 @@ class Settings_Transfer {
 	 *
 	 * @return string|\WP_Error File contents, or an error.
 	 */
-	private static function read_uploaded_json() {
+	public static function read_uploaded_json() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Caller verifies the import nonce before this runs.
 		if ( ! isset( $_FILES['settings_file'] ) || ! is_array( $_FILES['settings_file'] ) ) {
 			return self::rejected();
@@ -792,7 +792,7 @@ class Settings_Transfer {
 	 * @param array<string, mixed> $values Raw fields.
 	 * @return array<string, mixed>|\WP_Error Sanitized fields.
 	 */
-	private static function parse_schedule_group( array $values ) {
+	public static function parse_schedule_group( array $values ) {
 		$defaults = self::schedule_defaults();
 		$clean    = array();
 
@@ -1200,7 +1200,7 @@ class Settings_Transfer {
 	 * @param mixed $value Raw value.
 	 * @return string|\WP_Error `on` or `off`.
 	 */
-	private static function parse_on_off( $value ) {
+	public static function parse_on_off( $value ) {
 		if ( ! is_string( $value ) || ! in_array( $value, array( 'on', 'off' ), true ) ) {
 			return self::rejected();
 		}
@@ -1230,7 +1230,7 @@ class Settings_Transfer {
 	 * @param int   $max   Maximum value.
 	 * @return int|\WP_Error Integer value.
 	 */
-	private static function parse_int( $value, int $min, int $max ) {
+	public static function parse_int( $value, int $min, int $max ) {
 		if ( ! is_int( $value ) || $value < $min || $value > $max ) {
 			return self::rejected();
 		}
@@ -1502,7 +1502,7 @@ class Settings_Transfer {
 	 * @param string $file Plugin file.
 	 * @return string|\WP_Error Plugin file.
 	 */
-	private static function parse_plugin_file( string $file ) {
+	public static function parse_plugin_file( string $file ) {
 		if ( strlen( $file ) > 200 || str_contains( $file, "\0" ) || str_contains( $file, '..' ) || str_contains( $file, '\\' ) ) {
 			return self::rejected();
 		}
@@ -1524,7 +1524,7 @@ class Settings_Transfer {
 	 * @param string $stylesheet Theme stylesheet.
 	 * @return string|\WP_Error Stylesheet.
 	 */
-	private static function parse_theme_stylesheet( string $stylesheet ) {
+	public static function parse_theme_stylesheet( string $stylesheet ) {
 		if ( strlen( $stylesheet ) > 100 || str_contains( $stylesheet, "\0" ) || str_contains( $stylesheet, '..' ) || str_contains( $stylesheet, '/' ) || str_contains( $stylesheet, '\\' ) ) {
 			return self::rejected();
 		}
@@ -1542,7 +1542,7 @@ class Settings_Transfer {
 	 * @param string $slug Locale slug.
 	 * @return string|\WP_Error Locale slug.
 	 */
-	private static function parse_translation_slug( string $slug ) {
+	public static function parse_translation_slug( string $slug ) {
 		if ( strlen( $slug ) > 32 || str_contains( $slug, "\0" ) ) {
 			return self::rejected();
 		}

@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Policy_Transfer;
 use UpdateBee\Admin\Settings_Transfer;
 use UpdateBee\Functions;
 use UpdateBee\Updates\Automatic_Updater_Override;
@@ -120,6 +121,9 @@ class Tools {
 			'hideCauNonce'                   => wp_create_nonce( 'updatebee-hide-cau-importer' ),
 			'exportSettingsNonce'            => wp_create_nonce( Settings_Transfer::EXPORT_NONCE_ACTION ),
 			'importSettingsNonce'            => wp_create_nonce( Settings_Transfer::IMPORT_NONCE_ACTION ),
+			'exportPolicyNonce'              => wp_create_nonce( Policy_Transfer::EXPORT_NONCE_ACTION ),
+			'previewPolicyNonce'             => wp_create_nonce( Policy_Transfer::PREVIEW_NONCE_ACTION ),
+			'applyPolicyNonce'               => wp_create_nonce( Policy_Transfer::APPLY_NONCE_ACTION ),
 		);
 	}
 }
