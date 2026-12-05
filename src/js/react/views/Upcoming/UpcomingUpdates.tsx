@@ -69,7 +69,14 @@ type Readiness =
 	| 'unscheduled'
 	| 'no_package'
 	| 'untested'
-	| 'eligible';
+	| 'eligible'
+	| 'halted';
+
+type HaltState = {
+	active: boolean;
+	expires_at: number;
+	expires_label: string;
+};
 
 type RunMoment = {
 	date: string;
@@ -122,6 +129,7 @@ type UpcomingPayload = {
 	skipped?: number;
 	last_run?: LastRun | null;
 	delay_updates?: number;
+	halt?: HaltState;
 	message?: string;
 };
 
@@ -250,6 +258,8 @@ const readinessLabel = ( readiness: string ): string => {
 			return __( 'No package available', 'updatebee' );
 		case 'untested':
 			return __( 'Untested with this WordPress version', 'updatebee' );
+		case 'halted':
+			return __( 'Halted', 'updatebee' );
 		default:
 			return __( 'Not scheduled', 'updatebee' );
 	}
@@ -267,6 +277,10 @@ const statusTone = ( readiness: string ): string => {
 
 	if ( 'waiting' === readiness ) {
 		return 'delayed';
+	}
+
+	if ( 'halted' === readiness ) {
+		return 'halted';
 	}
 
 	return 'neutral';
@@ -307,7 +321,10 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 	const installs = momentLabel( item.InstallsAt );
 	const available = momentLabel( item.AvailableAt );
 
-	const label = readinessLabel( readiness );
+	const label =
+		'halted' === readiness && item.Schedule
+			? item.Schedule
+			: readinessLabel( readiness );
 
 	return (
 		<div className="updatebee-upcoming-schedule">
@@ -359,6 +376,25 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
  * @param value Incoming days value.
  * @return Non-negative integer days.
  */
+const normalizeHalt = ( value: unknown ): HaltState => {
+	if ( ! value || 'object' !== typeof value ) {
+		return {
+			active: false,
+			expires_at: 0,
+			expires_label: '',
+		};
+	}
+
+	const halt = value as Partial< HaltState >;
+
+	return {
+		active: true === halt.active,
+		expires_at: Number( halt.expires_at ) || 0,
+		expires_label:
+			'string' === typeof halt.expires_label ? halt.expires_label : '',
+	};
+};
+
 const normalizeDays = ( value: unknown ): number => {
 	const days = Number( value );
 	if ( Number.isFinite( days ) && days >= 0 ) {
@@ -571,6 +607,12 @@ const UpcomingUpdates = () => {
 		lastRun?.url_checks ?? []
 	);
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
+	const [ halt, setHalt ] = useState< HaltState >( {
+		active: false,
+		expires_at: 0,
+		expires_label: '',
+	} );
+	const [ isClearingHalt, setIsClearingHalt ] = useState( false );
 	const saveVersionRef = useRef( 0 );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
@@ -666,6 +708,7 @@ const UpcomingUpdates = () => {
 			setSkippedCount( normalizeDays( payload?.skipped ) );
 			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
+			setHalt( normalizeHalt( payload?.halt ) );
 		},
 		[]
 	);
@@ -699,6 +742,43 @@ const UpcomingUpdates = () => {
 				setIsLoading( false );
 			} );
 	}, [ applyPayload ] );
+
+	const clearHalt = useCallback( () => {
+		if ( isBusy || isSavingDelay || isClearingHalt ) {
+			return;
+		}
+
+		setIsClearingHalt( true );
+		setNotice( null );
+
+		sendCommand< UpcomingPayload >( 'updatebee_clear_updates_halt', {
+			nonce: updatebeeUpcoming.clearUpdatesHaltNonce,
+		} )
+			.then( ( response ) => {
+				const payload = response.data.data;
+				saveVersionRef.current += 1;
+				setHalt( normalizeHalt( payload?.halt ) );
+				showNotice(
+					payload?.message ||
+						__( 'Updates are back on.', 'updatebee' ),
+					'success'
+				);
+				return loadItems();
+			} )
+			.catch( ( error: Error ) => {
+				showNotice(
+					error.message ||
+						__(
+							'Updates could not be turned back on.',
+							'updatebee'
+						),
+					'error'
+				);
+			} )
+			.finally( () => {
+				setIsClearingHalt( false );
+			} );
+	}, [ isBusy, isClearingHalt, isSavingDelay, loadItems, showNotice ] );
 
 	const openDelayModal = useCallback( () => {
 		setDelayError( '' );
@@ -979,6 +1059,10 @@ const UpcomingUpdates = () => {
 							'Untested with this WordPress version',
 							'updatebee'
 						),
+					},
+					{
+						value: 'halted',
+						label: __( 'Halted', 'updatebee' ),
 					},
 				],
 				getValue: ( { item } ) => item.Readiness,
@@ -1311,6 +1395,38 @@ const UpcomingUpdates = () => {
 					) }
 				</section>
 			</div>
+			{ halt.active && (
+				<div className="updatebee-upcoming-halt">
+					<Notice status="warning" isDismissible={ false }>
+						<span className="updatebee-upcoming-delay-copy">
+							{ halt.expires_label
+								? sprintf(
+										/* translators: %s: date and time updates resume. */
+										__(
+											'Updates are halted until %s.',
+											'updatebee'
+										),
+										halt.expires_label
+									)
+								: __( 'Updates are halted.', 'updatebee' ) }
+						</span>
+						<Button
+							variant="outline"
+							loading={ isClearingHalt }
+							loadingAnnouncement={ __(
+								'Turning updates back on…',
+								'updatebee'
+							) }
+							disabled={
+								isBusy || isSavingDelay || isClearingHalt
+							}
+							onClick={ clearHalt }
+						>
+							{ __( 'Turn updates back on', 'updatebee' ) }
+						</Button>
+					</Notice>
+				</div>
+			) }
 			{ 0 < delayUpdates && (
 				<div className="updatebee-upcoming-delay">
 					<Notice status="warning" isDismissible={ false }>

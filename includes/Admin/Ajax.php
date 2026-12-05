@@ -31,6 +31,7 @@ use UpdateBee\Updates\Automatic_Updater_Override;
 use UpdateBee\Updates\Changelog;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Force_Update_Report;
+use UpdateBee\Updates\Halt;
 use UpdateBee\Updates\Version_Controlled;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
@@ -109,6 +110,8 @@ class Ajax {
 
 		// Tools Ajax actions.
 		add_action( 'wp_ajax_updatebee_force_updates', array( $this, 'force_updates' ) );
+		add_action( 'wp_ajax_updatebee_set_updates_halt', array( $this, 'set_updates_halt' ) );
+		add_action( 'wp_ajax_updatebee_clear_updates_halt', array( $this, 'clear_updates_halt' ) );
 		add_action( 'wp_ajax_updatebee_trigger_update_cron', array( $this, 'trigger_update_cron' ) );
 		add_action( 'wp_ajax_updatebee_refresh_updates', array( $this, 'refresh_updates' ) );
 		add_action( 'wp_ajax_updatebee_migrate_eum', array( $this, 'migrate_eum' ) );
@@ -1843,6 +1846,14 @@ class Ajax {
 		$file = $this->get_posted_plugin_file();
 		check_ajax_referer( 'updatebee-plugin-update-' . $file, 'nonce' );
 
+		if ( Halt::is_active() ) {
+			wp_send_json_error(
+				array(
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
+
 		if ( ! Functions::plugin_file_exists( $file ) ) {
 			wp_send_json_error(
 				array(
@@ -1899,6 +1910,14 @@ class Ajax {
 
 		$stylesheet = $this->get_posted_theme_stylesheet();
 		check_ajax_referer( 'updatebee-theme-update-' . $stylesheet, 'nonce' );
+
+		if ( Halt::is_active() ) {
+			wp_send_json_error(
+				array(
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
 
 		if ( ! Functions::theme_stylesheet_exists( $stylesheet ) ) {
 			wp_send_json_error(
@@ -1992,6 +2011,14 @@ class Ajax {
 
 		$file = $this->get_posted_plugin_file();
 		check_ajax_referer( 'updatebee-plugin-rollback-' . $file, 'nonce' );
+
+		if ( Halt::is_active() ) {
+			wp_send_json_error(
+				array(
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
 
 		$context = Rollback::plugin_context( $file );
 		if ( null === $context ) {
@@ -2134,6 +2161,14 @@ class Ajax {
 
 		$stylesheet = $this->get_posted_theme_stylesheet();
 		check_ajax_referer( 'updatebee-theme-rollback-' . $stylesheet, 'nonce' );
+
+		if ( Halt::is_active() ) {
+			wp_send_json_error(
+				array(
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
 
 		$context = Rollback::theme_context( $stylesheet );
 		if ( null === $context ) {
@@ -2315,6 +2350,59 @@ class Ajax {
 	}
 
 	/**
+	 * Pause installs until a preset duration ends or a custom site-timezone time.
+	 */
+	public function set_updates_halt(): void {
+		if ( ! Functions::can_access_options() ) {
+			wp_send_json_error();
+		}
+
+		check_ajax_referer( Halt::SET_NONCE, 'nonce' );
+
+		$preset = isset( $_POST['preset'] ) ? sanitize_key( wp_unslash( $_POST['preset'] ) ) : '';
+		if ( 'custom' === $preset ) {
+			$ends_at = isset( $_POST['ends_at'] ) ? sanitize_text_field( wp_unslash( $_POST['ends_at'] ) ) : '';
+			$expires = Halt::timestamp_from_local( $ends_at );
+		} else {
+			$expires = Halt::expires_from_preset( $preset );
+		}
+
+		if ( ! Halt::start( $expires ) ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Choose an end time within the next 30 days.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => Halt::blocked_message(),
+				'halt'    => Halt::payload(),
+			)
+		);
+	}
+
+	/**
+	 * End the temporary halt and return the saved update settings to effect.
+	 */
+	public function clear_updates_halt(): void {
+		if ( ! Functions::can_access_options() ) {
+			wp_send_json_error();
+		}
+
+		check_ajax_referer( Halt::CLEAR_NONCE, 'nonce' );
+		Halt::clear();
+
+		wp_send_json_success(
+			array(
+				'message' => __( 'Updates are back on.', 'updatebee' ),
+				'halt'    => Halt::payload(),
+			)
+		);
+	}
+
+	/**
 	 * Force updates for core, translations, plugins, and themes with automatic updates enabled.
 	 */
 	public function force_updates(): void {
@@ -2323,6 +2411,15 @@ class Ajax {
 		}
 
 		check_ajax_referer( 'updatebee-force-updates', 'nonce' );
+
+		if ( Halt::is_active() ) {
+			wp_send_json_success(
+				array(
+					'status'  => 'blocked',
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
 
 		$skip_delay = false;
 		if ( isset( $_POST['skip_delay'] ) ) {

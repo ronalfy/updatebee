@@ -66,6 +66,41 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * A temporary halt stays visible and blocks manual installs without changing saved settings.
+	 */
+	public function test_halt_blocks_manual_updates_and_names_the_resume_time(): void {
+		$expires = time() + HOUR_IN_SECONDS;
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+			),
+			null,
+			array(),
+			null,
+			$expires
+		);
+		$this->stub_site_clock();
+		MonkeyFunctions\expect( 'update_site_option' )->never();
+
+		$list  = Upcoming::get_list();
+		$hello = null;
+		foreach ( $list['items'] as $item ) {
+			if ( 'hello.php' === $item['Id'] ) {
+				$hello = $item;
+				break;
+			}
+		}
+
+		$this->assertIsArray( $hello );
+		$this->assertTrue( $list['halt']['active'] );
+		$this->assertSame( $expires, $list['halt']['expires_at'] );
+		$this->assertNotSame( '', $list['halt']['expires_label'] );
+		$this->assertSame( 'halted', $hello['Readiness'] );
+		$this->assertStringContainsString( 'Halted until', $hello['Schedule'] );
+		$this->assertFalse( $hello['CanUpdate'] );
+	}
+
+	/**
 	 * A stored changelog section marks the row without calling the info API.
 	 */
 	public function test_changelog_section_marks_the_row_without_a_remote_request(): void {
@@ -1021,8 +1056,9 @@ class UpcomingTest extends TestCase {
 	 * @param array<string, object>|null                $plugin_response Pending plugin offers. Null uses the default offers.
 	 * @param array<string, mixed>                      $plugin_stamps   First-seen plugin update stamps.
 	 * @param array<string, array<string, string>>|null $installed       Installed plugins. Null uses the default plugins.
+	 * @param int|null                                  $halt_expires    Active halt end time. Null leaves updates running.
 	 */
-	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array(), ?array $installed = null ): void {
+	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array(), ?array $installed = null, ?int $halt_expires = null ): void {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
 		}
@@ -1064,13 +1100,19 @@ class UpcomingTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'get_site_option' )->alias(
-			static function ( $key, $default_value = false ) use ( $options, $plugin_stamps ) {
+			static function ( $key, $default_value = false ) use ( $options, $plugin_stamps, $halt_expires ) {
 				if ( 'updatebee_options' === $key ) {
 					return $options;
 				}
 
 				if ( Delay_Updates::PLUGIN_OPTION === $key ) {
 					return $plugin_stamps;
+				}
+
+				if ( \UpdateBee\Updates\Halt::OPTION === $key && null !== $halt_expires ) {
+					return array(
+						'expires_at' => $halt_expires,
+					);
 				}
 
 				return $default_value;

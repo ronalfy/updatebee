@@ -110,6 +110,10 @@ class Update_Plan {
 	 * @return array{action: string, reason: string, next_eligible_run: int|null, available_at: int|null, label: string, bucket: string} Decision.
 	 */
 	public static function decide( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): array {
+		if ( Halt::is_active() ) {
+			return self::result( 'skip', 'halted', 'halted', Halt::schedule_label() );
+		}
+
 		if ( $blocked ) {
 			return self::result( 'skip', 'blocked', 'blocked', __( 'Blocked', 'updatebee' ) );
 		}
@@ -206,6 +210,10 @@ class Update_Plan {
 	 * @return bool True when the site policy would auto-update it.
 	 */
 	public static function auto_updates_enabled( string $id, string $type ): bool {
+		if ( Halt::is_active() ) {
+			return false;
+		}
+
 		if ( self::wordpress_automatic_updates_disabled() ) {
 			return false;
 		}

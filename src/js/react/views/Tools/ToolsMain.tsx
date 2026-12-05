@@ -26,7 +26,30 @@ type ToolsAction =
 	| 'hideEum'
 	| 'migrateCau'
 	| 'hideCau'
-	| 'importSettings';
+	| 'importSettings'
+	| 'setHalt'
+	| 'clearHalt';
+
+type HaltState = {
+	active: boolean;
+	expires_at: number;
+	expires_label: string;
+};
+
+type HaltPayload = {
+	message: string;
+	halt?: HaltState;
+};
+
+const getHaltPresets = (): Array< { value: string; label: string } > => [
+	{ value: '1-hour', label: __( '1 hour', 'updatebee' ) },
+	{ value: '6-hours', label: __( '6 hours', 'updatebee' ) },
+	{ value: '12-hours', label: __( '12 hours', 'updatebee' ) },
+	{ value: '1-day', label: __( '1 day', 'updatebee' ) },
+	{ value: '3-days', label: __( '3 days', 'updatebee' ) },
+	{ value: '7-days', label: __( '7 days', 'updatebee' ) },
+	{ value: 'custom', label: __( 'Custom end time', 'updatebee' ) },
+];
 
 type ImporterKey = 'eum' | 'cau';
 
@@ -99,6 +122,11 @@ const ToolsMain = () => {
 	);
 	const [ importFile, setImportFile ] = useState< File | null >( null );
 	const [ forceUpdatesOpen, setForceUpdatesOpen ] = useState( false );
+	const [ halt, setHalt ] = useState< HaltState >(
+		updatebeeTools.updatesHalt
+	);
+	const [ haltPreset, setHaltPreset ] = useState( '1-hour' );
+	const [ haltEndsAt, setHaltEndsAt ] = useState( '' );
 	const fileInputRef = useRef< HTMLInputElement >( null );
 
 	const isBusy = null !== activeAction;
@@ -263,6 +291,95 @@ const ToolsMain = () => {
 			'refreshUpdates',
 			__( 'Updates could not be refreshed.', 'updatebee' )
 		);
+	};
+
+	const applyHalt = useCallback( ( next: HaltState | undefined ) => {
+		if ( ! next || 'boolean' !== typeof next.active ) {
+			return;
+		}
+
+		setHalt( {
+			active: next.active,
+			expires_at: Number( next.expires_at ) || 0,
+			expires_label:
+				'string' === typeof next.expires_label
+					? next.expires_label
+					: '',
+		} );
+	}, [] );
+
+	const handleSetHalt = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		if ( 'custom' === haltPreset && '' === haltEndsAt ) {
+			showSnackbar(
+				__(
+					'Choose an end time within the next 30 days.',
+					'updatebee'
+				),
+				'error'
+			);
+			return;
+		}
+
+		setActiveAction( 'setHalt' );
+		sendCommand< HaltPayload >( 'updatebee_set_updates_halt', {
+			nonce: updatebeeTools.setUpdatesHaltNonce,
+			preset: haltPreset,
+			...( 'custom' === haltPreset ? { ends_at: haltEndsAt } : {} ),
+		} )
+			.then( ( response ) => {
+				applyHalt( response.data.data?.halt );
+				showSnackbar(
+					response.data.data?.message ||
+						__( 'Updates are halted.', 'updatebee' ),
+					'success'
+				);
+			} )
+			.catch( ( error: Error ) => {
+				showSnackbar(
+					error.message ||
+						__( 'Updates could not be halted.', 'updatebee' ),
+					'error'
+				);
+			} )
+			.finally( () => {
+				setActiveAction( null );
+			} );
+	};
+
+	const handleClearHalt = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		setActiveAction( 'clearHalt' );
+		sendCommand< HaltPayload >( 'updatebee_clear_updates_halt', {
+			nonce: updatebeeTools.clearUpdatesHaltNonce,
+		} )
+			.then( ( response ) => {
+				applyHalt( response.data.data?.halt );
+				showSnackbar(
+					response.data.data?.message ||
+						__( 'Updates are back on.', 'updatebee' ),
+					'success'
+				);
+			} )
+			.catch( ( error: Error ) => {
+				showSnackbar(
+					error.message ||
+						__(
+							'Updates could not be turned back on.',
+							'updatebee'
+						),
+					'error'
+				);
+			} )
+			.finally( () => {
+				setActiveAction( null );
+			} );
 	};
 
 	/**
@@ -731,6 +848,123 @@ const ToolsMain = () => {
 						</Card.Content>
 					</Card.Root>
 				) }
+
+				<Card.Root className="updatebee-tools-card">
+					<Card.Header>
+						<Card.Title>
+							{ __( 'Temporarily Halt Updates', 'updatebee' ) }
+						</Card.Title>
+					</Card.Header>
+					<Card.Content className="updatebee-tools-card-content">
+						<p className="updatebee-tools-card-description">
+							{ __(
+								'Pause plugin, theme, translation, and core installs for a set time. Your saved update settings stay in place and apply again when the time passes.',
+								'updatebee'
+							) }
+						</p>
+						{ halt.active ? (
+							<p className="updatebee-tools-halt-status">
+								{ sprintf(
+									/* translators: %s: date and time updates resume. */
+									__( 'Updates resume %s.', 'updatebee' ),
+									halt.expires_label
+								) }
+							</p>
+						) : (
+							<div className="updatebee-tools-halt-fields">
+								<label
+									className="updatebee-tools-halt-label"
+									htmlFor="updatebee-halt-duration"
+								>
+									{ __( 'Halt updates for', 'updatebee' ) }
+								</label>
+								<select
+									id="updatebee-halt-duration"
+									className="updatebee-tools-halt-control"
+									value={ haltPreset }
+									disabled={ isBusy }
+									onChange={ (
+										event: ChangeEvent< HTMLSelectElement >
+									) => {
+										setHaltPreset( event.target.value );
+									} }
+								>
+									{ getHaltPresets().map( ( option ) => (
+										<option
+											key={ option.value }
+											value={ option.value }
+										>
+											{ option.label }
+										</option>
+									) ) }
+								</select>
+								{ 'custom' === haltPreset && (
+									<>
+										<label
+											className="updatebee-tools-halt-label"
+											htmlFor="updatebee-halt-ends"
+										>
+											{ sprintf(
+												/* translators: %s: site timezone. */
+												__(
+													'End time (%s)',
+													'updatebee'
+												),
+												updatebeeTools.timezoneLabel
+											) }
+										</label>
+										<input
+											id="updatebee-halt-ends"
+											className="updatebee-tools-halt-control"
+											type="datetime-local"
+											value={ haltEndsAt }
+											disabled={ isBusy }
+											onChange={ (
+												event: ChangeEvent< HTMLInputElement >
+											) => {
+												setHaltEndsAt(
+													event.target.value
+												);
+											} }
+										/>
+									</>
+								) }
+							</div>
+						) }
+						<p className="updatebee-tools-card-actions">
+							{ halt.active ? (
+								<Button
+									variant="solid"
+									loading={ 'clearHalt' === activeAction }
+									loadingAnnouncement={ __(
+										'Turning updates back on…',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+									onClick={ handleClearHalt }
+								>
+									{ __(
+										'Turn updates back on',
+										'updatebee'
+									) }
+								</Button>
+							) : (
+								<Button
+									variant="solid"
+									loading={ 'setHalt' === activeAction }
+									loadingAnnouncement={ __(
+										'Halting updates…',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+									onClick={ handleSetHalt }
+								>
+									{ __( 'Halt updates', 'updatebee' ) }
+								</Button>
+							) }
+						</p>
+					</Card.Content>
+				</Card.Root>
 			</div>
 
 			<ToolsFooter
