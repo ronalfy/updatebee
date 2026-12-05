@@ -78,6 +78,12 @@ type HaltState = {
 	expires_label: string;
 };
 
+/**
+ * Longest delay setTimeout can schedule. A halt may last 30 days, so longer
+ * waits are chained until the end time is reached.
+ */
+const MAX_HALT_TIMER_MS = 2147483647;
+
 type RunMoment = {
 	date: string;
 	time: string;
@@ -796,7 +802,7 @@ const UpcomingUpdates = () => {
 
 	const onSaveDelay = useCallback(
 		( days: number ) => {
-			if ( isBusy || isSavingDelay ) {
+			if ( isBusy || isSavingDelay || isClearingHalt ) {
 				return;
 			}
 
@@ -837,12 +843,39 @@ const UpcomingUpdates = () => {
 					setIsSavingDelay( false );
 				} );
 		},
-		[ applyPayload, isBusy, isSavingDelay, showNotice ]
+		[ applyPayload, isBusy, isClearingHalt, isSavingDelay, showNotice ]
 	);
 
 	useEffect( () => {
 		void loadItems();
 	}, [ loadAttempt, loadItems ] );
+
+	useEffect( () => {
+		if ( ! halt.active || halt.expires_at <= 0 ) {
+			return;
+		}
+
+		let timer = 0;
+		const expiresAt = halt.expires_at;
+		const schedule = () => {
+			const remaining = expiresAt * 1000 - Date.now();
+			if ( remaining <= 0 ) {
+				void loadItems();
+				return;
+			}
+
+			timer = window.setTimeout(
+				schedule,
+				Math.min( remaining, MAX_HALT_TIMER_MS )
+			);
+		};
+
+		schedule();
+
+		return () => {
+			window.clearTimeout( timer );
+		};
+	}, [ halt.active, halt.expires_at, loadItems ] );
 
 	useEffect( () => {
 		const onDelaySaved = ( event: Event ) => {
@@ -1435,7 +1468,9 @@ const UpcomingUpdates = () => {
 						</span>
 						<Button
 							variant="outline"
-							disabled={ isBusy || isSavingDelay }
+							disabled={
+								isBusy || isSavingDelay || isClearingHalt
+							}
 							onClick={ openDelayModal }
 						>
 							{ __( 'Change delay', 'updatebee' ) }

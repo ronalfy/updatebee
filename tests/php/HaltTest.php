@@ -78,6 +78,105 @@ class HaltTest extends TestCase {
 	}
 
 	/**
+	 * Clearing a halt that is already gone is success.
+	 */
+	public function test_clear_succeeds_when_the_option_is_already_absent(): void {
+		$this->assertArrayNotHasKey( Halt::OPTION, $this->site_options );
+
+		$this->assertTrue( Halt::clear() );
+		$this->assertFalse( Halt::is_active() );
+		$this->assertArrayNotHasKey( Halt::OPTION, $this->site_options );
+	}
+
+	/**
+	 * A delete that leaves the option stored does not mark the halt inactive.
+	 */
+	public function test_clear_fails_when_the_option_remains_stored(): void {
+		$expires = time() + HOUR_IN_SECONDS;
+		$this->assertTrue( Halt::start( $expires ) );
+		MonkeyFunctions\when( 'delete_site_option' )->justReturn( false );
+
+		$this->assertFalse( Halt::clear() );
+		$this->assertTrue( Halt::is_active() );
+		$this->assertSame( $expires, Halt::expires_at() );
+		$this->assertSame(
+			array(
+				'expires_at' => $expires,
+			),
+			$this->site_options[ Halt::OPTION ]
+		);
+	}
+
+	/**
+	 * Ajax reports a failed clear instead of saying updates are back on.
+	 */
+	public function test_clear_updates_halt_reports_failure_when_the_option_remains(): void {
+		$this->assertTrue( Halt::start( time() + HOUR_IN_SECONDS ) );
+		MonkeyFunctions\when( 'delete_site_option' )->justReturn( false );
+		MonkeyFunctions\when( 'check_ajax_referer' )->justReturn( true );
+
+		$sent = null;
+		MonkeyFunctions\when( 'wp_send_json_error' )->alias(
+			static function ( $data = null ) use ( &$sent ) {
+				$sent = $data;
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Test double, not rendered output.
+				throw new \RuntimeException( 'error' );
+			}
+		);
+
+		$_POST = array(
+			'nonce' => 'test',
+		);
+
+		try {
+			( new Ajax() )->clear_updates_halt();
+			$this->fail( 'A failed clear should stop the request.' );
+		} catch ( \RuntimeException $exception ) {
+			$this->assertSame( 'error', $exception->getMessage() );
+		}
+
+		$this->assertIsArray( $sent );
+		$this->assertSame( 'Updates could not be turned back on.', $sent['message'] );
+		$this->assertTrue( Halt::is_active() );
+	}
+
+	/**
+	 * The admin-post clear stops when the option is still stored.
+	 */
+	public function test_clear_from_request_stops_when_the_option_remains(): void {
+		$this->assertTrue( Halt::start( time() + HOUR_IN_SECONDS ) );
+		MonkeyFunctions\when( 'delete_site_option' )->justReturn( false );
+		MonkeyFunctions\when( 'check_admin_referer' )->justReturn( true );
+
+		$died = null;
+		MonkeyFunctions\when( 'wp_die' )->alias(
+			static function ( $message = '', $title = '', $args = array() ) use ( &$died ) {
+				unset( $title );
+				$died = array(
+					'message' => $message,
+					'args'    => $args,
+				);
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Test double, not rendered output.
+				throw new \RuntimeException( 'died' );
+			}
+		);
+
+		try {
+			Halt::clear_from_request();
+			$this->fail( 'A failed clear should stop the request.' );
+		} catch ( \RuntimeException $exception ) {
+			$this->assertSame( 'died', $exception->getMessage() );
+		}
+
+		$this->assertIsArray( $died );
+		$this->assertSame( 'Updates could not be turned back on.', $died['message'] );
+		$this->assertSame( 500, $died['args']['response'] );
+		$this->assertTrue( Halt::is_active() );
+	}
+
+	/**
 	 * A preset and a site-timezone datetime become end times inside the window.
 	 */
 	public function test_preset_and_custom_datetime_are_accepted(): void {

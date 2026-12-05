@@ -2392,7 +2392,13 @@ class Ajax {
 		}
 
 		check_ajax_referer( Halt::CLEAR_NONCE, 'nonce' );
-		Halt::clear();
+		if ( ! Halt::clear() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Updates could not be turned back on.', 'updatebee' ),
+				)
+			);
+		}
 
 		wp_send_json_success(
 			array(

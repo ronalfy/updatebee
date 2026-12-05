@@ -156,11 +156,23 @@ class Halt {
 
 	/**
 	 * End the halt immediately.
+	 *
+	 * A missing option is already cleared. When the option is still stored
+	 * after the delete attempt, the in-request copy is left unchanged.
+	 *
+	 * @return bool True when the option is absent.
 	 */
-	public static function clear(): void {
+	public static function clear(): bool {
 		delete_site_option( self::OPTION );
+
+		if ( false !== get_site_option( self::OPTION, false ) ) {
+			return false;
+		}
+
 		self::$loaded  = true;
 		self::$expires = null;
+
+		return true;
 	}
 
 	/**
@@ -312,7 +324,9 @@ class Halt {
 		}
 
 		check_admin_referer( self::CLEAR_ACTION );
-		self::clear();
+		if ( ! self::clear() ) {
+			wp_die( esc_html__( 'Updates could not be turned back on.', 'updatebee' ), '', array( 'response' => 500 ) );
+		}
 
 		$redirect = wp_get_referer();
 		if ( ! is_string( $redirect ) || '' === $redirect ) {

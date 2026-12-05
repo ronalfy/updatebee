@@ -1,7 +1,7 @@
 /**
  * Tools maintenance actions (force updates, trigger cron, refresh updates).
  */
-import { useCallback, useRef, useState } from '@wordpress/element';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { Button, Card, useEnableWpCompatOverlaySlot } from '@wordpress/ui';
 import axios from 'axios';
@@ -97,6 +97,18 @@ const getHideDescriptions = (): Record< ImporterKey, string > => ( {
 } );
 
 const MAX_SETTINGS_FILE_BYTES = 1048576;
+
+/**
+ * Longest delay setTimeout can schedule. A halt may last 30 days, so longer
+ * waits are chained until the end time is reached.
+ */
+const MAX_HALT_TIMER_MS = 2147483647;
+
+const inactiveHalt = (): HaltState => ( {
+	active: false,
+	expires_at: 0,
+	expires_label: '',
+} );
 
 const ToolsMain = () => {
 	useEnableWpCompatOverlaySlot();
@@ -307,6 +319,64 @@ const ToolsMain = () => {
 					: '',
 		} );
 	}, [] );
+
+	/**
+	 * Drop a halt once its end time has passed.
+	 *
+	 * A newer set or clear response is left in place when its end time is
+	 * still ahead, or when the halt is already inactive.
+	 */
+	const expireHaltIfReached = useCallback( () => {
+		setHalt( ( current ) => {
+			if (
+				! current.active ||
+				current.expires_at <= 0 ||
+				current.expires_at * 1000 > Date.now()
+			) {
+				return current;
+			}
+
+			return inactiveHalt();
+		} );
+	}, [] );
+
+	useEffect( () => {
+		if ( ! halt.active || halt.expires_at <= 0 ) {
+			return;
+		}
+
+		let timer = 0;
+		const schedule = () => {
+			const remaining = halt.expires_at * 1000 - Date.now();
+			if ( remaining <= 0 ) {
+				expireHaltIfReached();
+				return;
+			}
+
+			timer = window.setTimeout(
+				schedule,
+				Math.min( remaining, MAX_HALT_TIMER_MS )
+			);
+		};
+		const onFocus = () => {
+			expireHaltIfReached();
+		};
+		const onVisible = () => {
+			if ( 'visible' === document.visibilityState ) {
+				expireHaltIfReached();
+			}
+		};
+
+		schedule();
+		window.addEventListener( 'focus', onFocus );
+		document.addEventListener( 'visibilitychange', onVisible );
+
+		return () => {
+			window.clearTimeout( timer );
+			window.removeEventListener( 'focus', onFocus );
+			document.removeEventListener( 'visibilitychange', onVisible );
+		};
+	}, [ expireHaltIfReached, halt.active, halt.expires_at ] );
 
 	const handleSetHalt = () => {
 		if ( isBusy ) {
