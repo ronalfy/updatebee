@@ -21,6 +21,7 @@ use UpdateBee\Admin\Plugin_Settings_Links;
 use UpdateBee\Admin\Hide_Updates_Column;
 use UpdateBee\Admin\Register_Options_Page;
 use UpdateBee\Admin\Upcoming_Menu;
+use UpdateBee\Admin\Policy_Transfer;
 use UpdateBee\Admin\Settings_Transfer;
 use UpdateBee\Cron\Clear_Logs as Clear_Logs_Cron;
 use UpdateBee\Cron\Schedules as Cron_Schedules;
@@ -101,6 +102,13 @@ class Plugin {
 	 * @var Settings_Transfer
 	 */
 	private Settings_Transfer $settings_transfer;
+
+	/**
+	 * Policy import and export.
+	 *
+	 * @var Policy_Transfer
+	 */
+	private Policy_Transfer $policy_transfer;
 
 	/**
 	 * Update runtime hooks (core, plugins, themes, translations).
@@ -337,6 +345,9 @@ class Plugin {
 
 		$this->settings_transfer = new Settings_Transfer();
 		$this->settings_transfer->run();
+
+		$this->policy_transfer = new Policy_Transfer();
+		$this->policy_transfer->run();
 
 		$this->updates_init = new Updates_Init();
 		$this->updates_init->run();
