@@ -72,6 +72,7 @@ class Upcoming {
 			'skipped'       => $skipped,
 			'last_run'      => self::last_run_payload(),
 			'delay_updates' => absint( Options::get_options( 'delay_updates' ) ),
+			'halt'          => Halt::payload(),
 		);
 	}
 
@@ -86,6 +87,10 @@ class Upcoming {
 	 * @return bool True when Update now should be offered.
 	 */
 	public static function allows_manual_update( bool $has_package, bool $blocked, bool $fully_blocked, bool $user_can, bool $version_controlled ): bool {
+		if ( Halt::is_active() ) {
+			return false;
+		}
+
 		return $has_package && ! $blocked && ! $fully_blocked && $user_can && ! $version_controlled;
 	}
 

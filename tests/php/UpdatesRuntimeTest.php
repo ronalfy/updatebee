@@ -450,7 +450,7 @@ class UpdatesRuntimeTest extends TestCase {
 			)
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'plugin_auto_updates'              => 'on',
@@ -499,7 +499,7 @@ class UpdatesRuntimeTest extends TestCase {
 			)
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'plugin_auto_updates'              => 'on',
@@ -531,7 +531,7 @@ class UpdatesRuntimeTest extends TestCase {
 			)
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'plugin_auto_updates'              => 'on',
@@ -563,7 +563,7 @@ class UpdatesRuntimeTest extends TestCase {
 			)
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'plugin_auto_updates'              => 'on',
@@ -666,7 +666,7 @@ class UpdatesRuntimeTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'theme_auto_updates'              => 'on',
@@ -705,7 +705,7 @@ class UpdatesRuntimeTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'theme_auto_updates'              => 'on',
@@ -739,7 +739,7 @@ class UpdatesRuntimeTest extends TestCase {
 			)
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'plugin_auto_updates'              => 'on',
@@ -783,7 +783,7 @@ class UpdatesRuntimeTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\expect( 'get_site_option' )
-			->once()
+			->twice()
 			->andReturn(
 				array(
 					'theme_auto_updates'              => 'on',

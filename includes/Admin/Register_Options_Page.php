@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Admin\Templates\Init;
 use UpdateBee\Functions;
+use UpdateBee\Updates\Halt;
 
 /**
  * Register the admin menu option page for the plugin.
@@ -25,6 +26,9 @@ class Register_Options_Page {
 	 */
 	public function run(): void {
 		add_action( 'admin_post_updatebee_save_automatic_updater_override', array( Settings_Page::class, 'save_automatic_updater_override' ) );
+		add_action( 'admin_post_' . Halt::CLEAR_ACTION, array( Halt::class, 'clear_from_request' ) );
+		add_action( 'admin_notices', array( Halt::class, 'render_admin_notice' ) );
+		add_action( 'network_admin_notices', array( Halt::class, 'render_admin_notice' ) );
 
 		if ( Functions::is_multisite() ) {
 			add_action( 'network_admin_menu', array( $this, 'register_admin_menu' ) );

@@ -56,6 +56,10 @@ class Translations {
 	public function maybe_auto_update_translation( $update, $item ): bool {
 		unset( $update );
 
+		if ( Halt::is_active() ) {
+			return false;
+		}
+
 		$locale = '';
 		if ( is_object( $item ) && isset( $item->language ) ) {
 			$locale = (string) $item->language;

@@ -850,7 +850,7 @@ class Registry {
 							),
 							'reason'            => array(
 								'type' => 'string',
-								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled' ),
+								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled', 'halted' ),
 							),
 							'next_eligible_run' => array(
 								'type'        => array( 'integer', 'null' ),
@@ -860,8 +860,19 @@ class Registry {
 						array( 'type', 'id', 'from_version', 'to_version', 'action', 'reason', 'next_eligible_run' )
 					),
 				),
+				'halt'  => self::object_schema(
+					array(
+						'active'        => self::bool_property( __( 'Whether installs are paused until a scheduled time.', 'updatebee' ) ),
+						'expires_at'    => array(
+							'type'        => 'integer',
+							'description' => __( 'Unix time updates resume, or 0 when updates are not halted.', 'updatebee' ),
+						),
+						'expires_label' => self::string_property( __( 'Site-timezone date and time when updates resume. Empty when updates are not halted.', 'updatebee' ) ),
+					),
+					array( 'active', 'expires_at', 'expires_label' )
+				),
 			),
-			array( 'items' )
+			array( 'items', 'halt' )
 		);
 	}
 
