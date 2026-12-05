@@ -26,6 +26,7 @@ export type PolicyUnmatchedRow = {
 
 export type PolicyPreview = {
 	timezone: string;
+	revision: string;
 	settings: PolicySettingRow[];
 	additions: PolicyItemRow[];
 	conflicts: PolicyItemRow[];

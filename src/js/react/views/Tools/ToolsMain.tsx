@@ -117,6 +117,29 @@ const inactiveHalt = (): HaltState => ( {
 	expires_label: '',
 } );
 
+/**
+ * Fresh preview returned when the site changed after the last preview.
+ *
+ * @param data Ajax error data.
+ */
+const policyPreviewFromError = ( data: unknown ): PolicyPreview | null => {
+	if ( ! data || 'object' !== typeof data || ! ( 'preview' in data ) ) {
+		return null;
+	}
+
+	const preview = data.preview;
+	if (
+		! preview ||
+		'object' !== typeof preview ||
+		! ( 'revision' in preview ) ||
+		'string' !== typeof preview.revision
+	) {
+		return null;
+	}
+
+	return preview as PolicyPreview;
+};
+
 const ToolsMain = () => {
 	useEnableWpCompatOverlaySlot();
 	const [ activeAction, setActiveAction ] = useState< ToolsAction | null >(
@@ -809,6 +832,7 @@ const ToolsMain = () => {
 			const body = new FormData();
 			body.append( 'action', 'updatebee_apply_policy' );
 			body.append( 'nonce', updatebeeTools.applyPolicyNonce );
+			body.append( 'revision', policyPreview?.revision ?? '' );
 			body.append( 'settings_file', policyFile );
 			body.append( 'choices', JSON.stringify( choices ) );
 
@@ -831,6 +855,10 @@ const ToolsMain = () => {
 							'data' in payload
 								? payload.data
 								: undefined;
+						const refreshed = policyPreviewFromError( data );
+						if ( refreshed ) {
+							setPolicyPreview( refreshed );
+						}
 						showSnackbar(
 							getWpAjaxErrorMessage( data ) ||
 								__(
@@ -856,7 +884,7 @@ const ToolsMain = () => {
 					setActiveAction( null );
 				} );
 		},
-		[ isBusy, policyFile, showSnackbar ]
+		[ isBusy, policyFile, policyPreview, showSnackbar ]
 	);
 
 	const importCopy = importFile

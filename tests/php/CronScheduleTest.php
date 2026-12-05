@@ -285,4 +285,159 @@ class CronScheduleTest extends TestCase {
 
 		$this->assertStringContainsString( '15 1 * * 1-5', $text );
 	}
+
+	/**
+	 * A failed option write does not touch cron, and a failed clear restores the previous event.
+	 */
+	public function test_save_cron_options_restores_the_previous_schedule_on_failure(): void {
+		$options = array(
+			'updatebee_plugin_cron_schedule' => array(
+				'schedule'   => 'twelve-hours',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '00:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			),
+		);
+		$events  = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'updatebee-twelve-hours',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => true,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+
+		$failed_write = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'weekly',
+				'day'        => 'tuesday',
+				'week'       => '1',
+				'start_time' => '02:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			)
+		);
+		$this->assertInstanceOf( \WP_Error::class, $failed_write );
+		$this->assertSame( 'twelve-hours', $options['updatebee_plugin_cron_schedule']['schedule'] );
+		$this->assertArrayHasKey( 2000000000, $events );
+
+		$state['write_fails'] = false;
+		$state['clear_fails'] = 1;
+		$failed_clear         = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'weekly',
+				'day'        => 'tuesday',
+				'week'       => '1',
+				'start_time' => '02:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			)
+		);
+		$this->assertInstanceOf( \WP_Error::class, $failed_clear );
+		$this->assertSame( 'twelve-hours', $options['updatebee_plugin_cron_schedule']['schedule'] );
+		$queued = array();
+		foreach ( $events as $hooks ) {
+			if ( ! is_array( $hooks ) || ! isset( $hooks['wp_update_plugins'] ) || ! is_array( $hooks['wp_update_plugins'] ) ) {
+				continue;
+			}
+			foreach ( $hooks['wp_update_plugins'] as $event ) {
+				if ( is_array( $event ) && isset( $event['schedule'] ) ) {
+					$queued[] = $event['schedule'];
+				}
+			}
+		}
+		$this->assertSame( array( 'updatebee-twelve-hours' ), $queued );
+	}
+
+	/**
+	 * Stub the site option and cron queue used by save_cron_options().
+	 *
+	 * @param array<string, mixed> $state Mutable option and queue state.
+	 */
+	private function stub_cron_storage( array &$state ): void {
+		$this->stub_time_helpers();
+		MonkeyFunctions\when( 'wp_parse_args' )->alias(
+			static function ( $args, $defaults ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				if ( ! is_array( $defaults ) ) {
+					$defaults = array();
+				}
+				return array_merge( $defaults, $args );
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( &$state ) {
+				return array_key_exists( $key, $state['options'] ) ? $state['options'][ $key ] : $default_value;
+			}
+		);
+		MonkeyFunctions\when( 'update_site_option' )->alias(
+			static function ( $key, $value ) use ( &$state ) {
+				if ( ! empty( $state['write_fails'] ) && 'updatebee_plugin_cron_schedule' === $key ) {
+					return false;
+				}
+				$state['options'][ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'delete_site_option' )->alias(
+			static function ( $key ) use ( &$state ) {
+				unset( $state['options'][ $key ] );
+				return true;
+			}
+		);
+		MonkeyFunctions\when( '_get_cron_array' )->alias(
+			static function () use ( &$state ) {
+				return $state['events'];
+			}
+		);
+		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
+			static function ( $hook ) use ( &$state ) {
+				if ( ! empty( $state['clear_fails'] ) ) {
+					--$state['clear_fails'];
+					return 0;
+				}
+				foreach ( $state['events'] as $timestamp => $hooks ) {
+					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+						unset( $state['events'][ $timestamp ][ $hook ] );
+						if ( array() === $state['events'][ $timestamp ] ) {
+							unset( $state['events'][ $timestamp ] );
+						}
+					}
+				}
+				return 1;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
+			static function ( $timestamp, $schedule, $hook, $args = array() ) use ( &$state ) {
+				if ( ! empty( $state['schedule_fails'] ) ) {
+					return false;
+				}
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$state['events'][ (int) $timestamp ][ $hook ]['event'] = array(
+					'schedule' => (string) $schedule,
+					'args'     => $args,
+				);
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_single_event' )->justReturn( true );
+	}
 }

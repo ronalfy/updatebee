@@ -79,6 +79,20 @@ class PolicyTransferTest extends TestCase {
 	public bool $schedule_event_fails = false;
 
 	/**
+	 * How many hook clears leave the queue unchanged.
+	 *
+	 * @var int
+	 */
+	public int $clear_hook_failures_remaining = 0;
+
+	/**
+	 * When true, cron option writes are ignored.
+	 *
+	 * @var bool
+	 */
+	public bool $cron_option_write_fails = false;
+
+	/**
 	 * Cron array returned by _get_cron_array().
 	 *
 	 * @var array<int, array<string, mixed>>
@@ -126,18 +140,20 @@ class PolicyTransferTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		Options::flush_cache();
-		$this->installed_plugins       = array();
-		$this->installed_themes        = array();
-		$this->delay_rows              = array();
-		$this->plugin_rows             = array();
-		$this->fail_table_write_number = 0;
-		$this->table_write_count       = 0;
-		$this->scheduled_events        = 0;
-		$this->schedule_event_fails    = false;
-		$this->cron_events             = array();
-		$this->table_writes            = array();
-		$this->wrote_option            = false;
-		$this->stored_options          = array();
+		$this->installed_plugins             = array();
+		$this->installed_themes              = array();
+		$this->delay_rows                    = array();
+		$this->plugin_rows                   = array();
+		$this->fail_table_write_number       = 0;
+		$this->table_write_count             = 0;
+		$this->scheduled_events              = 0;
+		$this->schedule_event_fails          = false;
+		$this->clear_hook_failures_remaining = 0;
+		$this->cron_option_write_fails       = false;
+		$this->cron_events                   = array();
+		$this->table_writes                  = array();
+		$this->wrote_option                  = false;
+		$this->stored_options                = array();
 		$this->stub_environment();
 	}
 
@@ -569,12 +585,14 @@ class PolicyTransferTest extends TestCase {
 			)
 		);
 		$this->assertIsArray( $preview );
-		$notes = array();
+		$notes = '';
 		foreach ( $preview['settings'] as $row ) {
 			$this->assertIsArray( $row );
-			$notes[] = $row['proposed'];
+			$notes .= ' ' . (string) $row['proposed'];
 		}
-		$this->assertContains( 'Blocked. This directory block stays until the policy covers every plugin in it.', $notes );
+		$this->assertStringContainsString( 'Blocked. This directory block stays until the policy covers every plugin in it.', $notes );
+		$this->assertStringContainsString( 'vendor/one.php', $notes );
+		$this->assertStringContainsString( 'vendor/two.php', $notes );
 
 		$partial = Policy_Transfer::apply_json(
 			$this->policy_json(
@@ -589,6 +607,8 @@ class PolicyTransferTest extends TestCase {
 		$this->assertIsArray( $partial );
 		$this->assertContains( 'vendor', $this->stored_options['blocked_plugins'] );
 		$this->assertContains( 'solo', $this->stored_options['blocked_plugins'] );
+		$this->assertContains( 'vendor/one.php', $partial['kept'] );
+		$this->assertContains( 'vendor/two.php', $partial['kept'] );
 
 		$complete = Policy_Transfer::apply_json(
 			$this->policy_json(
@@ -808,6 +828,8 @@ class PolicyTransferTest extends TestCase {
 		);
 		$this->assertInstanceOf( \WP_Error::class, $failed );
 		$this->assertSame( 'updatebee_cron_schedule_failed', $failed->get_error_code() );
+		$this->assertSame( 'twelve-hours', $this->cron_options['schedule'] );
+		$this->assertSame( array(), $this->cron_events );
 
 		$this->schedule_event_fails = false;
 		$this->cron_options         = array(
@@ -870,6 +892,285 @@ class PolicyTransferTest extends TestCase {
 		);
 		$this->assertIsArray( $repaired );
 		$this->assertSame( 1, $this->scheduled_events );
+	}
+
+	/**
+	 * A destination change after preview is shown again and is not written.
+	 */
+	public function test_stale_preview_is_returned_instead_of_writing(): void {
+		$this->stored_options = array(
+			'delay_updates' => 3,
+		);
+		$raw                  = $this->policy_json(
+			array(
+				'options' => array(
+					'delay_updates' => 3,
+				),
+			)
+		);
+		$preview              = Policy_Transfer::preview_json( $raw );
+		$this->assertIsArray( $preview );
+		$this->assertIsString( $preview['revision'] );
+
+		$this->stored_options['delay_updates'] = 7;
+		Options::flush_cache();
+		$stale = Policy_Transfer::apply_json( $raw, array(), $preview['revision'] );
+		$this->assertInstanceOf( \WP_Error::class, $stale );
+		$this->assertSame( 'updatebee_policy_preview_required', $stale->get_error_code() );
+		$this->assertSame( 7, $this->stored_options['delay_updates'] );
+
+		$data = $stale->get_error_data();
+		$this->assertIsArray( $data );
+		$this->assertIsArray( $data['preview'] );
+		$current = '';
+		foreach ( $data['preview']['settings'] as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && 'delay_updates' === $row['id'] ) {
+				$current = (string) $row['current'];
+			}
+		}
+		$this->assertSame( '7 days', $current );
+
+		$applied = Policy_Transfer::apply_json( $raw, array(), $data['preview']['revision'] );
+		$this->assertIsArray( $applied );
+		$this->assertSame( 3, $this->stored_options['delay_updates'] );
+	}
+
+	/**
+	 * A directory block names every sibling and does not override Keep local.
+	 */
+	public function test_shared_block_names_siblings_and_respects_keep_local(): void {
+		$this->installed_plugins = array(
+			'suite/main.php'  => array( 'Name' => 'Main' ),
+			'suite/extra.php' => array( 'Name' => 'Extra' ),
+		);
+		$raw                     = $this->policy_json(
+			array(
+				'plugins' => array(
+					'suite/main.php' => array(
+						'blocked' => true,
+					),
+				),
+			)
+		);
+		$preview                 = Policy_Transfer::preview_json( $raw );
+		$this->assertIsArray( $preview );
+		$ids = array();
+		foreach ( $preview['conflicts'] as $row ) {
+			$this->assertIsArray( $row );
+			$ids[] = $row['id'];
+		}
+		$this->assertContains( 'suite/extra.php', $ids );
+
+		$kept = Policy_Transfer::apply_json(
+			$raw,
+			array(
+				'plugins' => array(
+					'suite/extra.php' => 'keep',
+				),
+			),
+			$preview['revision']
+		);
+		$this->assertIsArray( $kept );
+		$this->assertContains( 'suite/extra.php', $kept['kept'] );
+		$this->assertNotContains( 'suite', $this->stored_options['blocked_plugins'] ?? array() );
+
+		$accepted = Policy_Transfer::apply_json(
+			$raw,
+			array(
+				'plugins' => array(
+					'suite/extra.php' => 'accept',
+				),
+			),
+			$preview['revision']
+		);
+		$this->assertIsArray( $accepted );
+		$this->assertContains( 'suite', $this->stored_options['blocked_plugins'] );
+		$this->assertContains( 'suite/main.php', $accepted['applied'] );
+		$this->assertContains( 'suite/extra.php', $accepted['applied'] );
+	}
+
+	/**
+	 * A failed cron write does not reschedule, and a failed clear is not success.
+	 */
+	public function test_schedule_write_and_clear_failures_restore_the_previous_queue(): void {
+		$this->cron_option_write_fails = true;
+		$this->scheduled_events        = 0;
+		$failed_write                  = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'weekly',
+							'day'        => 'tuesday',
+							'start_time' => '02:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertInstanceOf( \WP_Error::class, $failed_write );
+		$this->assertSame( 'twelve-hours', $this->cron_options['schedule'] );
+		$this->assertSame( 0, $this->scheduled_events );
+
+		$this->cron_option_write_fails       = false;
+		$this->clear_hook_failures_remaining = 1;
+		$this->cron_events                   = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'updatebee-twelve-hours',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$failed_clear                        = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'weekly',
+							'day'        => 'tuesday',
+							'start_time' => '02:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertInstanceOf( \WP_Error::class, $failed_clear );
+		$this->assertSame( 'twelve-hours', $this->cron_options['schedule'] );
+		$queued = array();
+		foreach ( $this->cron_events as $hooks ) {
+			if ( is_array( $hooks ) && isset( $hooks['wp_update_plugins'] ) && is_array( $hooks['wp_update_plugins'] ) ) {
+				foreach ( $hooks['wp_update_plugins'] as $event ) {
+					if ( is_array( $event ) && isset( $event['schedule'] ) ) {
+						$queued[] = $event['schedule'];
+					}
+				}
+			}
+		}
+		$this->assertSame( array( 'updatebee-twelve-hours' ), $queued );
+	}
+
+	/**
+	 * An omitted days_list keeps the same weekdays when daily and sub-daily switch.
+	 */
+	public function test_omitted_days_list_preserves_weekday_intent(): void {
+		$this->cron_options = array(
+			'schedule'   => 'daily',
+			'day'        => 'sunday',
+			'week'       => '1',
+			'start_time' => '00:00',
+			'day_num'    => '1',
+			'days_list'  => array(),
+		);
+		$six_hours          = Policy_Transfer::preview_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'six-hours',
+							'start_time' => '00:00',
+						),
+					),
+				)
+			)
+		);
+		$this->assertIsArray( $six_hours );
+		$label = '';
+		foreach ( $six_hours['settings'] as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && 'schedule:plugins' === $row['id'] ) {
+				$label = (string) $row['proposed'];
+			}
+		}
+		$this->assertStringContainsString( 'Every six hours', $label );
+		$this->assertStringContainsString( 'Sunday', $label );
+		$this->assertStringNotContainsString( 'on no weekdays', $label );
+
+		$applied = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'six-hours',
+							'start_time' => '00:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $applied );
+		$this->assertSame( array( 1, 2, 3, 4, 5, 6, 7 ), $this->cron_options['days_list'] );
+
+		$this->cron_options['schedule']  = 'six-hours';
+		$this->cron_options['days_list'] = array( 1, 2, 3, 4, 5, 6, 7 );
+		$this->cron_events               = array();
+		$daily                           = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'daily',
+							'start_time' => '00:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $daily );
+		$this->assertSame( array(), $this->cron_options['days_list'] );
+
+		$this->cron_options = array(
+			'schedule'   => 'daily',
+			'day'        => 'sunday',
+			'week'       => '1',
+			'start_time' => '00:00',
+			'day_num'    => '1',
+			'days_list'  => array(),
+		);
+		$this->cron_events  = array();
+		$explicit           = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'six-hours',
+							'start_time' => '00:00',
+							'days_list'  => array( 2 ),
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $explicit );
+		$this->assertSame( array( 2 ), $this->cron_options['days_list'] );
+
+		$empty = Policy_Transfer::preview_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'six-hours',
+							'start_time' => '00:00',
+							'days_list'  => array(),
+						),
+					),
+				)
+			)
+		);
+		$this->assertIsArray( $empty );
+		$empty_label = '';
+		foreach ( $empty['settings'] as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && 'schedule:plugins' === $row['id'] ) {
+				$empty_label = (string) $row['proposed'];
+			}
+		}
+		$this->assertStringContainsString( 'on no weekdays', $empty_label );
 	}
 
 	/**
@@ -996,16 +1297,61 @@ class PolicyTransferTest extends TestCase {
 				return gmdate( (string) $format, $timestamp );
 			}
 		);
-		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->justReturn( 0 );
+		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
+			static function ( $hook ) use ( $test ) {
+				if ( $test->clear_hook_failures_remaining > 0 ) {
+					--$test->clear_hook_failures_remaining;
+					return 0;
+				}
+
+				foreach ( $test->cron_events as $timestamp => $hooks ) {
+					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+						unset( $test->cron_events[ $timestamp ][ $hook ] );
+						if ( array() === $test->cron_events[ $timestamp ] ) {
+							unset( $test->cron_events[ $timestamp ] );
+						}
+					}
+				}
+
+				return 1;
+			}
+		);
 		MonkeyFunctions\when( '_get_cron_array' )->alias(
 			static function () use ( $test ) {
 				return $test->cron_events;
 			}
 		);
 		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
-			static function () use ( $test ) {
+			static function ( $timestamp, $schedule, $hook, $args = array() ) use ( $test ) {
 				++$test->scheduled_events;
-				return ! $test->schedule_event_fails;
+				if ( $test->schedule_event_fails ) {
+					return false;
+				}
+
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+
+				$test->cron_events[ (int) $timestamp ][ $hook ]['event'] = array(
+					'schedule' => (string) $schedule,
+					'args'     => $args,
+				);
+
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_single_event' )->alias(
+			static function ( $timestamp, $hook, $args = array() ) use ( $test ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+
+				$test->cron_events[ (int) $timestamp ][ $hook ]['event'] = array(
+					'schedule' => '',
+					'args'     => $args,
+				);
+
+				return true;
 			}
 		);
 		MonkeyFunctions\when( 'get_site_option' )->alias(
@@ -1026,6 +1372,9 @@ class PolicyTransferTest extends TestCase {
 					$test->stored_options = $value;
 				}
 				if ( in_array( $key, array( 'updatebee_plugin_cron_schedule', 'updatebee_theme_cron_schedule', 'updatebee_core_cron_schedule' ), true ) && is_array( $value ) ) {
+					if ( $test->cron_option_write_fails ) {
+						return false;
+					}
 					$test->cron_options = $value;
 				}
 				return true;

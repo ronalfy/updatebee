@@ -29,6 +29,13 @@ class EasyUpdatesManagerMigrateTest extends TestCase {
 	private array $site_options = array();
 
 	/**
+	 * Queued cron events.
+	 *
+	 * @var array<int, array<string, array<string, array<string, mixed>>>>
+	 */
+	private array $cron_events = array();
+
+	/**
 	 * Reset caches after each test.
 	 */
 	protected function tearDown(): void {
@@ -88,8 +95,37 @@ class EasyUpdatesManagerMigrateTest extends TestCase {
 				return $default_value;
 			}
 		);
-		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->justReturn( true );
-		MonkeyFunctions\when( 'wp_schedule_event' )->justReturn( true );
+		$this->cron_events = array();
+		MonkeyFunctions\when( '_get_cron_array' )->alias(
+			function () {
+				return $this->cron_events;
+			}
+		);
+		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
+			function ( $hook ) {
+				foreach ( $this->cron_events as $timestamp => $hooks ) {
+					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+						unset( $this->cron_events[ $timestamp ][ $hook ] );
+						if ( array() === $this->cron_events[ $timestamp ] ) {
+							unset( $this->cron_events[ $timestamp ] );
+						}
+					}
+				}
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
+			function ( $timestamp, $schedule, $hook, $args = array() ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$this->cron_events[ (int) $timestamp ][ $hook ]['event'] = array(
+					'schedule' => (string) $schedule,
+					'args'     => $args,
+				);
+				return true;
+			}
+		);
 		MonkeyFunctions\when( 'wp_next_scheduled' )->justReturn( false );
 		MonkeyFunctions\when( 'delete_site_option' )->alias(
 			function ( $key ) {

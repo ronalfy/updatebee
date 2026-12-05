@@ -173,7 +173,9 @@ class Policy_Transfer {
 			);
 		}
 
-		$result = self::apply_json( $raw, $choices );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The apply nonce is verified above.
+		$revision = isset( $_POST['revision'] ) ? sanitize_text_field( wp_unslash( $_POST['revision'] ) ) : '';
+		$result   = self::apply_json( $raw, $choices, $revision );
 		if ( is_wp_error( $result ) ) {
 			$code = $result->get_error_code();
 			if ( 'updatebee_policy_save_failed' === $code || 'updatebee_cron_schedule_failed' === $code ) {
@@ -183,11 +185,14 @@ class Policy_Transfer {
 			} else {
 				$message = __( 'Policy file was rejected.', 'updatebee' );
 			}
-			wp_send_json_error(
-				array(
-					'message' => $message,
-				)
+			$payload = array(
+				'message' => $message,
 			);
+			$data    = $result->get_error_data();
+			if ( is_array( $data ) && isset( $data['preview'] ) && is_array( $data['preview'] ) ) {
+				$payload['preview'] = $data['preview'];
+			}
+			wp_send_json_error( $payload );
 		}
 
 		wp_send_json_success( $result );
@@ -235,17 +240,18 @@ class Policy_Transfer {
 			return $document;
 		}
 
-		return self::build_preview( $document );
+		return self::preview_with_revision( $document );
 	}
 
 	/**
 	 * Apply a validated policy. Each conflict needs an explicit keep or accept choice.
 	 *
-	 * @param string               $raw     JSON document.
-	 * @param array<string, mixed> $choices Plugin, theme, and translation id => keep or accept.
+	 * @param string               $raw      JSON document.
+	 * @param array<string, mixed> $choices  Plugin, theme, and translation id => keep or accept.
+	 * @param string|null          $revision Preview revision the user approved, or null when the caller is not the modal.
 	 * @return array<string, mixed>|\WP_Error Summary, or an error.
 	 */
-	public static function apply_json( string $raw, array $choices ) {
+	public static function apply_json( string $raw, array $choices, ?string $revision = null ) {
 		$document = self::parse_document( $raw );
 		if ( is_wp_error( $document ) ) {
 			return $document;
@@ -256,7 +262,16 @@ class Policy_Transfer {
 			return $choices;
 		}
 
-		$preview = self::build_preview( $document );
+		$preview = self::preview_with_revision( $document );
+		if ( null !== $revision && ! hash_equals( (string) $preview['revision'], $revision ) ) {
+			return new \WP_Error(
+				'updatebee_policy_preview_required',
+				__( 'Preview this policy again before importing it.', 'updatebee' ),
+				array(
+					'preview' => $preview,
+				)
+			);
+		}
 
 		return self::apply_document( $document, $preview, $choices );
 	}
@@ -938,9 +953,22 @@ class Policy_Transfer {
 			self::classify_asset( 'plugin', $file, $local, $effective, $additions, $conflicts );
 		}
 
+		self::append_shared_block_conflicts( $plugins, $current, $plugin_delays, $conflicts );
+
 		foreach ( array_keys( $preserved_blocks ) as $block_id ) {
 			if ( ! is_string( $block_id ) || '' === $block_id ) {
 				continue;
+			}
+
+			$staying = array();
+			foreach ( self::installed_plugin_files() as $installed_file ) {
+				if ( self::plugin_block_id( $installed_file ) === $block_id ) {
+					$staying[] = $installed_file;
+				}
+			}
+			$note = __( 'Blocked. This directory block stays until the policy covers every plugin in it.', 'updatebee' );
+			if ( array() !== $staying ) {
+				$note .= ' ' . implode( ', ', $staying );
 			}
 
 			self::push_setting(
@@ -952,7 +980,7 @@ class Policy_Transfer {
 					$block_id
 				),
 				__( 'Blocked', 'updatebee' ),
-				__( 'Blocked. This directory block stays until the policy covers every plugin in it.', 'updatebee' )
+				$note
 			);
 		}
 
@@ -1120,6 +1148,34 @@ class Policy_Transfer {
 			$applied[] = $file;
 		}
 
+		$previous_blocks          = $lists['blocked_plugins'];
+		$lists['blocked_plugins'] = self::resolved_blocked_plugin_ids( $plugin_rules, $fresh, $plugin_delays, $choices, $conflict_index );
+		foreach ( self::plugins_by_block_id() as $block_id => $members ) {
+			$was = in_array( $block_id, $previous_blocks, true );
+			$now = in_array( $block_id, $lists['blocked_plugins'], true );
+			if ( $was === $now ) {
+				$stayed_blocked = $was && self::policy_mentions_block( $block_id, $plugin_rules, false );
+				$refused_block  = ! $now && self::policy_mentions_block( $block_id, $plugin_rules, true );
+				if ( $stayed_blocked || $refused_block ) {
+					foreach ( $members as $member ) {
+						if ( $refused_block && isset( $plugin_rules[ $member ] ) ) {
+							continue;
+						}
+						if ( ! in_array( $member, $kept, true ) ) {
+							$kept[] = $member;
+						}
+					}
+				}
+				continue;
+			}
+
+			foreach ( $members as $member ) {
+				if ( ! in_array( $member, $applied, true ) ) {
+					$applied[] = $member;
+				}
+			}
+		}
+
 		$theme_rules  = isset( $document['themes'] ) && is_array( $document['themes'] ) ? $document['themes'] : array();
 		$theme_delays = Table_Themes::get_all_delay_settings();
 		foreach ( $theme_rules as $stylesheet => $rule ) {
@@ -1224,10 +1280,6 @@ class Policy_Transfer {
 	private static function write_plugin_rule( string $file, array $rule, array &$lists, array $delays ) {
 		$lists['auto_update_plugins']         = self::list_with_member( $lists['auto_update_plugins'], $file, ! empty( $rule['auto_update'] ) );
 		$lists['auto_update_plugins_patches'] = self::list_with_member( $lists['auto_update_plugins_patches'], $file, ! empty( $rule['patches_only'] ) );
-		$block_id                             = self::plugin_block_id( $file );
-		if ( '' !== $block_id ) {
-			$lists['blocked_plugins'] = self::list_with_member( $lists['blocked_plugins'], $block_id, ! empty( $rule['blocked'] ) );
-		}
 
 		$delay       = self::rule_delay( $rule );
 		$local_delay = self::snapshot_delay( $delays, $file );
@@ -2093,10 +2145,19 @@ class Policy_Transfer {
 	 * @return array<string, mixed> Complete schedule.
 	 */
 	private static function overlay_schedule( array $current, array $supplied ): array {
+		$previous      = isset( $current['schedule'] ) ? (string) $current['schedule'] : '';
+		$next          = array_key_exists( 'schedule', $supplied ) ? (string) $supplied['schedule'] : $previous;
+		$supplied_days = array_key_exists( 'days_list', $supplied );
+		$previous_days = isset( $current['days_list'] ) && is_array( $current['days_list'] ) ? $current['days_list'] : array();
+
 		foreach ( $supplied as $field => $value ) {
 			if ( is_string( $field ) ) {
 				$current[ $field ] = $value;
 			}
+		}
+
+		if ( ! $supplied_days && self::weekday_polarity_changes( $previous, $next ) ) {
+			$current['days_list'] = self::translate_days_list( $previous, $next, $previous_days );
 		}
 
 		return self::schedule_signature( $current );
@@ -2136,16 +2197,21 @@ class Policy_Transfer {
 	 */
 	private static function effective_plugin_rule( string $file, array $local, array $supplied, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
 		$merged = self::merge_rule( $local, $supplied );
-		if ( ! empty( $merged['blocked'] ) || empty( $local['blocked'] ) ) {
-			return $merged;
+		if ( empty( $merged['blocked'] ) && ! empty( $local['blocked'] ) ) {
+			$block_id = self::plugin_block_id( $file );
+			if ( '' !== $block_id && ! self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+				$merged['blocked'] = true;
+			}
 		}
 
-		$block_id = self::plugin_block_id( $file );
-		if ( '' === $block_id || self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
-			return $merged;
+		if ( is_array( $choices ) ) {
+			$block_id = self::plugin_block_id( $file );
+			if ( '' !== $block_id ) {
+				$resolved          = self::resolved_blocked_plugin_ids( $rules, $options, $delays, $choices, $conflicts );
+				$merged['blocked'] = in_array( $block_id, $resolved, true );
+			}
 		}
 
-		$merged['blocked'] = true;
 		return $merged;
 	}
 
@@ -2382,7 +2448,11 @@ class Policy_Transfer {
 		$base     = sprintf( $pattern, $time );
 		$included = self::weekday_list_label( self::schedule_day_numbers( $schedule ) );
 		if ( '' === $included ) {
-			return $base;
+			return sprintf(
+				/* translators: %s: schedule description. */
+				__( '%s on no weekdays', 'updatebee' ),
+				$base
+			);
 		}
 
 		return sprintf(
@@ -2439,6 +2509,355 @@ class Policy_Transfer {
 		}
 
 		return implode( ', ', $labels );
+	}
+
+	/**
+	 * Preview payload plus the revision of the rows the user can approve.
+	 *
+	 * @param array<string, mixed> $document Sanitized document.
+	 * @return array<string, mixed> Preview payload.
+	 */
+	private static function preview_with_revision( array $document ): array {
+		$preview             = self::build_preview( $document );
+		$preview['revision'] = self::preview_revision( $preview );
+
+		return $preview;
+	}
+
+	/**
+	 * Hash the preview rows that an apply is allowed to act on.
+	 *
+	 * @param array<string, mixed> $preview Preview payload.
+	 * @return string Revision.
+	 */
+	private static function preview_revision( array $preview ): string {
+		$basis = array(
+			'settings'  => isset( $preview['settings'] ) && is_array( $preview['settings'] ) ? $preview['settings'] : array(),
+			'additions' => isset( $preview['additions'] ) && is_array( $preview['additions'] ) ? $preview['additions'] : array(),
+			'conflicts' => isset( $preview['conflicts'] ) && is_array( $preview['conflicts'] ) ? $preview['conflicts'] : array(),
+			'unmatched' => isset( $preview['unmatched'] ) && is_array( $preview['unmatched'] ) ? $preview['unmatched'] : array(),
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The hash only needs a stable encoding, including in tests that load before WordPress.
+		$encoded = json_encode( $basis );
+
+		return hash( 'sha256', is_string( $encoded ) ? $encoded : '' );
+	}
+
+	/**
+	 * Installed plugins grouped by directory block key.
+	 *
+	 * @return array<string, array<int, string>> Block id => plugin files.
+	 */
+	private static function plugins_by_block_id(): array {
+		$groups = array();
+		foreach ( self::installed_plugin_files() as $file ) {
+			$block_id = self::plugin_block_id( $file );
+			if ( '' === $block_id ) {
+				continue;
+			}
+
+			$groups[ $block_id ][] = $file;
+		}
+
+		return $groups;
+	}
+
+	/**
+	 * Whether a policy sets or clears the blocked flag for a directory.
+	 *
+	 * @param string               $block_id Directory block key.
+	 * @param array<string, mixed> $rules    Policy plugin rules.
+	 * @param bool                 $blocked  True for a block request, false for an unblock request.
+	 * @return bool True when a rule in that directory asks for that flag.
+	 */
+	private static function policy_mentions_block( string $block_id, array $rules, bool $blocked ): bool {
+		foreach ( $rules as $file => $rule ) {
+			if ( ! is_string( $file ) || ! is_array( $rule ) || self::plugin_block_id( $file ) !== $block_id ) {
+				continue;
+			}
+
+			if ( ! array_key_exists( 'blocked', $rule ) ) {
+				continue;
+			}
+
+			if ( true !== $rule['blocked'] && false !== $rule['blocked'] ) {
+				continue;
+			}
+
+			if ( $rule['blocked'] === $blocked ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Directory block keys after every sibling choice is applied once.
+	 *
+	 * @param array<string, mixed>                      $rules     Policy plugin rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return array<int, string> Block keys that should stay stored.
+	 */
+	private static function resolved_blocked_plugin_ids( array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
+		$current = array();
+		foreach ( self::string_list( $options['blocked_plugins'] ?? array() ) as $block_id ) {
+			$current[ $block_id ] = true;
+		}
+
+		foreach ( self::plugins_by_block_id() as $block_id => $members ) {
+			unset( $members );
+			if ( self::policy_mentions_block( $block_id, $rules, true ) ) {
+				if ( self::directory_block_accepted( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+					$current[ $block_id ] = true;
+				}
+				continue;
+			}
+
+			if ( self::policy_mentions_block( $block_id, $rules, false ) && self::directory_clear_accepted( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+				unset( $current[ $block_id ] );
+			}
+		}
+
+		$ids = array_keys( $current );
+		sort( $ids );
+
+		return $ids;
+	}
+
+	/**
+	 * Whether every plugin in a directory accepts turning the shared block on.
+	 *
+	 * @param string                                    $block_id  Directory block key.
+	 * @param array<string, mixed>                      $rules     Policy plugin rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the directory key may be stored.
+	 */
+	private static function directory_block_accepted( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		$members = self::plugins_by_block_id()[ $block_id ] ?? array();
+		if ( array() === $members ) {
+			return false;
+		}
+
+		$requested = false;
+		foreach ( $members as $file ) {
+			$local       = self::plugin_rule_from_state( $file, $options, $delays );
+			$in_policy   = isset( $rules[ $file ] ) && is_array( $rules[ $file ] );
+			$choice      = is_array( $choices ) ? (string) ( $choices['plugins'][ $file ] ?? '' ) : '';
+			$is_conflict = is_array( $conflicts ) && isset( $conflicts[ 'plugin:' . $file ] );
+			$accepted    = ! $is_conflict || 'accept' === $choice;
+
+			if ( $in_policy && ! empty( $rules[ $file ]['blocked'] ) ) {
+				$requested = true;
+				if ( ! $accepted ) {
+					return false;
+				}
+				continue;
+			}
+
+			if ( ! $in_policy ) {
+				if ( 'accept' !== $choice ) {
+					return false;
+				}
+				continue;
+			}
+
+			if ( array_key_exists( 'blocked', $rules[ $file ] ) && false === $rules[ $file ]['blocked'] && $accepted ) {
+				return false;
+			}
+
+			if ( empty( $local['blocked'] ) ) {
+				return false;
+			}
+		}
+
+		return $requested;
+	}
+
+	/**
+	 * Whether an accepted policy unblocks every plugin that shares a directory key.
+	 *
+	 * @param string                                    $block_id  Directory block key.
+	 * @param array<string, mixed>                      $rules     Policy plugin rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the directory key may be removed.
+	 */
+	private static function directory_clear_accepted( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		if ( ! self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+			return false;
+		}
+
+		$members = self::plugins_by_block_id()[ $block_id ] ?? array();
+		foreach ( $members as $file ) {
+			if ( ! isset( $rules[ $file ] ) || ! is_array( $rules[ $file ] ) ) {
+				return false;
+			}
+
+			$is_conflict = is_array( $conflicts ) && isset( $conflicts[ 'plugin:' . $file ] );
+			$choice      = is_array( $choices ) ? (string) ( $choices['plugins'][ $file ] ?? '' ) : '';
+			if ( $is_conflict && 'accept' !== $choice ) {
+				return false;
+			}
+
+			$local  = self::plugin_rule_from_state( $file, $options, $delays );
+			$merged = self::merge_rule( $local, $rules[ $file ] );
+			if ( ! empty( $merged['blocked'] ) ) {
+				return false;
+			}
+		}
+
+		return array() !== $members;
+	}
+
+	/**
+	 * Show a conflict for each installed plugin a new directory block would also block.
+	 *
+	 * @param array<string, mixed>                $rules     Policy plugin rules.
+	 * @param array<string, mixed>                $options   Current options.
+	 * @param array<string, array<string, mixed>> $delays    Delay rows.
+	 * @param array<int, array<string, string>>   $conflicts Conflict rows.
+	 */
+	private static function append_shared_block_conflicts( array $rules, array $options, array $delays, array &$conflicts ): void {
+		$seen = array();
+		foreach ( $conflicts as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && is_string( $row['id'] ) ) {
+				$seen[ $row['id'] ] = true;
+			}
+		}
+
+		foreach ( self::plugins_by_block_id() as $block_id => $members ) {
+			if ( ! self::policy_mentions_block( $block_id, $rules, true ) ) {
+				continue;
+			}
+
+			foreach ( $members as $file ) {
+				if ( isset( $rules[ $file ] ) || isset( $seen[ $file ] ) ) {
+					continue;
+				}
+
+				$local = self::plugin_rule_from_state( $file, $options, $delays );
+				if ( ! empty( $local['blocked'] ) ) {
+					continue;
+				}
+
+				$proposed            = $local;
+				$proposed['blocked'] = true;
+				$conflicts[]         = array(
+					'kind'     => 'plugin',
+					'id'       => $file,
+					'current'  => self::asset_rule_label( $local ),
+					'proposed' => self::asset_rule_label( $proposed ),
+				);
+				$seen[ $file ]       = true;
+			}
+		}
+	}
+
+	/**
+	 * Whether a frequency change flips the meaning of days_list.
+	 *
+	 * @param string $previous Schedule slug before the overlay.
+	 * @param string $next     Schedule slug after the overlay.
+	 * @return bool True when one side is daily and the other is sub-daily.
+	 */
+	private static function weekday_polarity_changes( string $previous, string $next ): bool {
+		$previous_daily = 'daily' === $previous;
+		$next_daily     = 'daily' === $next;
+		$previous_sub   = self::is_subdaily_schedule( $previous );
+		$next_sub       = self::is_subdaily_schedule( $next );
+
+		return ( $previous_daily && $next_sub ) || ( $previous_sub && $next_daily );
+	}
+
+	/**
+	 * Whether a schedule uses days_list as the days it runs.
+	 *
+	 * @param string $schedule Schedule slug.
+	 * @return bool True for hourly through twelve-hour schedules.
+	 */
+	private static function is_subdaily_schedule( string $schedule ): bool {
+		return in_array( $schedule, array( 'hourly', 'two-hours', 'three-hours', 'six-hours', 'twelve-hours' ), true );
+	}
+
+	/**
+	 * Eligible weekdays stored in the other schedule's days_list shape.
+	 *
+	 * @param string          $previous Schedule slug the current list belongs to.
+	 * @param string          $next     Schedule slug the list must fit.
+	 * @param array<int, mixed> $days   Current days_list.
+	 * @return array<int, int> Days numbered 1 (Sunday) through 7 (Saturday).
+	 */
+	private static function translate_days_list( string $previous, string $next, array $days ): array {
+		$eligible = self::eligible_weekdays( $previous, $days );
+
+		return self::days_list_for_schedule( $next, $eligible );
+	}
+
+	/**
+	 * Weekdays a schedule is allowed to run.
+	 *
+	 * @param string            $schedule Schedule slug.
+	 * @param array<int, mixed> $days     Stored days_list.
+	 * @return array<int, int> Eligible days.
+	 */
+	private static function eligible_weekdays( string $schedule, array $days ): array {
+		$all   = array( 1, 2, 3, 4, 5, 6, 7 );
+		$clean = array();
+		foreach ( $days as $day ) {
+			if ( is_int( $day ) && $day >= 1 && $day <= 7 ) {
+				$clean[] = $day;
+			}
+		}
+
+		$clean = array_values( array_unique( $clean ) );
+		if ( 'daily' === $schedule ) {
+			if ( array() === $clean ) {
+				return $all;
+			}
+
+			return array_values( array_diff( $all, $clean ) );
+		}
+
+		return $clean;
+	}
+
+	/**
+	 * Store eligible weekdays in a schedule's native days_list.
+	 *
+	 * @param string          $schedule Schedule slug.
+	 * @param array<int, int> $eligible Eligible weekdays.
+	 * @return array<int, int> Days to skip for daily, or days to run otherwise.
+	 */
+	private static function days_list_for_schedule( string $schedule, array $eligible ): array {
+		$all      = array( 1, 2, 3, 4, 5, 6, 7 );
+		$eligible = array_values(
+			array_unique(
+				array_filter(
+					$eligible,
+					static function ( $day ) {
+						return is_int( $day ) && $day >= 1 && $day <= 7;
+					}
+				)
+			)
+		);
+		sort( $eligible );
+		if ( 'daily' !== $schedule ) {
+			return $eligible;
+		}
+
+		$excluded = array_values( array_diff( $all, $eligible ) );
+		sort( $excluded );
+
+		return $excluded;
 	}
 
 	/**

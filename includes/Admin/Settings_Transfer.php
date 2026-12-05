@@ -942,7 +942,10 @@ class Settings_Transfer {
 		}
 
 		$current = Updates_Cron::sanitize_schedule_input( $current );
-		Updates_Cron::save_cron_options( $context, $current );
+		$saved   = Updates_Cron::save_cron_options( $context, $current );
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
 
 		return true;
 	}
