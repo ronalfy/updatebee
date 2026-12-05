@@ -33,7 +33,7 @@ type ToolsAction =
 	| 'hideCau'
 	| 'importSettings'
 	| 'setHalt'
-	| 'clearHalt';
+	| 'clearHalt'
 	| 'previewPolicy'
 	| 'applyPolicy';
 
