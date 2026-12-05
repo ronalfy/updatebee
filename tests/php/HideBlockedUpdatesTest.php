@@ -169,6 +169,57 @@ class HideBlockedUpdatesTest extends TestCase {
 	}
 
 	/**
+	 * A temporary halt hides plugin offers and puts them back if that copy is saved.
+	 */
+	public function test_halt_hides_plugin_offers_without_storing_the_filtered_copy(): void {
+		$this->set_options( array() );
+		$this->site_options['updatebee_updates_halt'] = array(
+			'expires_at' => time() + HOUR_IN_SECONDS,
+		);
+		\UpdateBee\Updates\Halt::flush_cache();
+
+		$updates  = $this->plugin_transient();
+		$hide     = $this->hide();
+		$filtered = $hide->filter_plugins( $updates );
+
+		$this->assertSame( array(), $filtered->response );
+		$this->assertArrayHasKey( 'akismet/akismet.php', $updates->response );
+
+		$saved = $hide->restore_removed_offers( $filtered );
+
+		$this->assertArrayHasKey( 'akismet/akismet.php', $saved->response );
+		$this->assertArrayHasKey( 'hello.php', $saved->response );
+		$this->assertFalse( isset( $saved->updatebee_removed_offers ) );
+	}
+
+	/**
+	 * A temporary halt hides core offers and restores them when the filtered copy is saved.
+	 */
+	public function test_halt_hides_core_offers_without_storing_the_filtered_copy(): void {
+		$this->set_options( array() );
+		$this->site_options['updatebee_updates_halt'] = array(
+			'expires_at' => time() + HOUR_IN_SECONDS,
+		);
+		\UpdateBee\Updates\Halt::flush_cache();
+
+		$updates  = $this->core_transient();
+		$hide     = $this->hide();
+		$filtered = $hide->filter_core( $updates );
+
+		$this->assertSame( array(), $filtered->updates );
+		$this->assertSame( array(), $filtered->translations );
+		$this->assertSame( '6.9', $updates->updates[0]->current );
+		$this->assertCount( 2, $updates->translations );
+
+		$saved = $hide->restore_removed_core_offers( $filtered );
+
+		$this->assertSame( '6.9', $saved->updates[0]->current );
+		$this->assertCount( 2, $saved->translations );
+		$this->assertFalse( isset( $saved->updatebee_removed_core_offers ) );
+		$this->assertFalse( isset( $saved->updatebee_removed_translations ) );
+	}
+
+	/**
 	 * Manual-only mode still shows plugin updates.
 	 */
 	public function test_manual_updates_only_does_not_remove_plugins(): void {
@@ -335,6 +386,11 @@ class HideBlockedUpdatesTest extends TestCase {
 	 * Stub WordPress helpers used while reading options.
 	 */
 	private function stub_helpers(): void {
+		MonkeyFunctions\when( 'absint' )->alias(
+			static function ( $value ) {
+				return abs( (int) $value );
+			}
+		);
 		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
 		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
 		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );

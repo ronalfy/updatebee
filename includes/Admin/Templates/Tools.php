@@ -19,6 +19,7 @@ use UpdateBee\Admin\Settings_Transfer;
 use UpdateBee\Functions;
 use UpdateBee\Updates\Automatic_Updater_Override;
 use UpdateBee\Updates\Delay_Updates;
+use UpdateBee\Updates\Halt;
 
 /**
  * Output the tools tab and content.
@@ -121,9 +122,26 @@ class Tools {
 			'hideCauNonce'                   => wp_create_nonce( 'updatebee-hide-cau-importer' ),
 			'exportSettingsNonce'            => wp_create_nonce( Settings_Transfer::EXPORT_NONCE_ACTION ),
 			'importSettingsNonce'            => wp_create_nonce( Settings_Transfer::IMPORT_NONCE_ACTION ),
+			'updatesHalt'                    => Halt::payload(),
+			'setUpdatesHaltNonce'            => wp_create_nonce( Halt::SET_NONCE ),
+			'clearUpdatesHaltNonce'          => wp_create_nonce( Halt::CLEAR_NONCE ),
+			'timezoneLabel'                  => self::timezone_label(),
 			'exportPolicyNonce'              => wp_create_nonce( Policy_Transfer::EXPORT_NONCE_ACTION ),
 			'previewPolicyNonce'             => wp_create_nonce( Policy_Transfer::PREVIEW_NONCE_ACTION ),
 			'applyPolicyNonce'               => wp_create_nonce( Policy_Transfer::APPLY_NONCE_ACTION ),
 		);
+	}
+
+	/**
+	 * Site timezone shown beside a custom halt end time.
+	 *
+	 * @return string Timezone label, or an empty string when WordPress has not defined one.
+	 */
+	private static function timezone_label(): string {
+		if ( ! function_exists( 'wp_timezone_string' ) ) {
+			return '';
+		}
+
+		return (string) wp_timezone_string();
 	}
 }

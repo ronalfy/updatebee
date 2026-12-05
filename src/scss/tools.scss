@@ -49,6 +49,26 @@
 	border: 0;
 }
 
+.updatebee-tools-halt-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.updatebee-tools-halt-label {
+	font-weight: 600;
+}
+
+.updatebee-tools-halt-control {
+	max-width: 100%;
+}
+
+.updatebee-tools-halt-status {
+	margin: 12px 0 0;
+	font-weight: 600;
+}
+
 .updatebee-tools-card-actions {
 	display: flex;
 	flex-wrap: wrap;

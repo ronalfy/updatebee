@@ -10,6 +10,7 @@ namespace UpdateBee\Tests;
 use Brain\Monkey;
 use Brain\Monkey\Functions as MonkeyFunctions;
 use PHPUnit\Framework\TestCase as PHPUnitTestCase;
+use UpdateBee\Updates\Halt;
 
 /**
  * Shared PHPUnit test case with Brain\Monkey.
@@ -68,6 +69,7 @@ abstract class TestCase extends PHPUnitTestCase {
 	 * Tear down Brain\Monkey.
 	 */
 	protected function tearDown(): void {
+		Halt::flush_cache();
 		Monkey\tearDown();
 		parent::tearDown();
 	}

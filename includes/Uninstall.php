@@ -27,6 +27,7 @@ use UpdateBee\Tables\Table_Url_Check_Results;
 use UpdateBee\Tables\Table_Url_Checks;
 use UpdateBee\UrlChecks\Notices as Url_Check_Notices;
 use UpdateBee\Updates\Delay_Updates;
+use UpdateBee\Updates\Halt;
 use UpdateBee\Webhooks\Store as Webhook_Store;
 
 /**
@@ -101,6 +102,7 @@ class Uninstall {
 			Logs::CORE_VERSION_OPTION,
 			Delay_Updates::PLUGIN_OPTION,
 			Delay_Updates::THEME_OPTION,
+			Halt::OPTION,
 			Updates_Cron::get_option_key( Updates_Cron::CONTEXT_PLUGINS ),
 			Updates_Cron::get_option_key( Updates_Cron::CONTEXT_THEMES ),
 			Updates_Cron::get_option_key( Updates_Cron::CONTEXT_CORE ),

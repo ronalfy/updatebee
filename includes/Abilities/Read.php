@@ -20,6 +20,7 @@ use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Fatal_Detection;
+use UpdateBee\Updates\Halt;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
 use UpdateBee\Updates\Run_Record;
@@ -419,11 +420,12 @@ class Read {
 	 * Reads the same decision the Upcoming screen and the automatic updater use.
 	 * This does not install updates or write logs.
 	 *
-	 * @return array{items: array<int, array<string, mixed>>} Plan rows.
+	 * @return array{items: array<int, array<string, mixed>>, halt: array{active: bool, expires_at: int, expires_label: string}} Plan rows and the temporary halt.
 	 */
 	public static function get_update_plan(): array {
 		return array(
 			'items' => Update_Plan::items(),
+			'halt'  => Halt::payload(),
 		);
 	}
 

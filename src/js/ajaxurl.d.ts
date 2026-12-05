@@ -23,6 +23,7 @@ interface UpdateBeeUpcoming {
 	schedulesUrl: string;
 	logsUrl: string;
 	showSchedules: boolean;
+	clearUpdatesHaltNonce: string;
 }
 
 declare const updatebeeUpcoming: UpdateBeeUpcoming;
@@ -86,6 +87,14 @@ interface UpdateBeeTools {
 	previewPolicyNonce: string;
 	applyPolicyNonce: string;
 	pluginName: string;
+	updatesHalt: {
+		active: boolean;
+		expires_at: number;
+		expires_label: string;
+	};
+	setUpdatesHaltNonce: string;
+	clearUpdatesHaltNonce: string;
+	timezoneLabel: string;
 }
 
 declare const updatebeeTools: UpdateBeeTools;

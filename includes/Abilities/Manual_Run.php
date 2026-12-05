@@ -16,6 +16,7 @@ use UpdateBee\Functions;
 use UpdateBee\Logs;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
+use UpdateBee\Updates\Halt;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
 use UpdateBee\Updates\Run_Record;
@@ -298,6 +299,10 @@ class Manual_Run {
 		}
 
 		if ( ! Upcoming::allows_manual_update( $has_package, $blocked, $fully, $user_can, $version_controlled ) ) {
+			if ( Halt::is_active() ) {
+				return new \WP_Error( 'updatebee_updates_halted', Halt::blocked_message() );
+			}
+
 			if ( $version_controlled ) {
 				return self::version_controlled_error( $type );
 			}

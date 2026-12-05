@@ -59,5 +59,10 @@ class Core {
 		} else {
 			add_filter( 'allow_minor_auto_core_updates', '__return_false', Functions::get_highest_priority( 10 ) );
 		}
+
+		$halt_priority = Functions::get_highest_priority( 0 );
+		add_filter( 'allow_major_auto_core_updates', array( Halt::class, 'filter_allow_auto_core_update' ), $halt_priority );
+		add_filter( 'allow_minor_auto_core_updates', array( Halt::class, 'filter_allow_auto_core_update' ), $halt_priority );
+		add_filter( 'allow_dev_auto_core_updates', array( Halt::class, 'filter_allow_auto_core_update' ), $halt_priority );
 	}
 }

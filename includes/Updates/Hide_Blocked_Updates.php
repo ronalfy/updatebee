@@ -42,6 +42,16 @@ class Hide_Blocked_Updates {
 	private const REMOVED_OFFERS_PROPERTY = 'updatebee_removed_offers';
 
 	/**
+	 * Property that holds core version offers removed while updates are halted.
+	 */
+	private const REMOVED_CORE_OFFERS_PROPERTY = 'updatebee_removed_core_offers';
+
+	/**
+	 * Property that holds translation offers removed while updates are halted.
+	 */
+	private const REMOVED_TRANSLATIONS_PROPERTY = 'updatebee_removed_translations';
+
+	/**
 	 * Return a class instance.
 	 *
 	 * @return Hide_Blocked_Updates
@@ -82,6 +92,7 @@ class Hide_Blocked_Updates {
 		add_filter( 'site_transient_update_core', array( $this, 'filter_core' ), PHP_INT_MAX );
 		add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'restore_removed_offers' ) );
 		add_filter( 'pre_set_site_transient_update_themes', array( $this, 'restore_removed_offers' ) );
+		add_filter( 'pre_set_site_transient_update_core', array( $this, 'restore_removed_core_offers' ) );
 	}
 
 	/**
@@ -125,7 +136,7 @@ class Hide_Blocked_Updates {
 	/**
 	 * Remove blocked translation locales from the core update transient.
 	 *
-	 * Core version offers stay in place. UpdateBee has no switch that blocks core updates.
+	 * Core version offers stay in place unless updates are temporarily halted.
 	 *
 	 * @param mixed $updates Update transient.
 	 * @return mixed Filtered transient.
@@ -135,8 +146,10 @@ class Hide_Blocked_Updates {
 			return $updates;
 		}
 
-		$copy = clone $updates;
-		if ( ! $this->remove_blocked_translations( $copy ) ) {
+		$copy    = clone $updates;
+		$changed = $this->remove_blocked_translations( $copy );
+		$changed = $this->remove_halted_core_offers( $copy ) || $changed;
+		if ( ! $changed ) {
 			return $updates;
 		}
 
@@ -175,8 +188,12 @@ class Hide_Blocked_Updates {
 	 */
 	public function restore_removed_offers( $updates ) {
 		$property = self::REMOVED_OFFERS_PROPERTY;
-		if ( ! is_object( $updates ) || ! isset( $updates->{$property} ) || ! is_array( $updates->{$property} ) ) {
+		if ( ! is_object( $updates ) ) {
 			return $updates;
+		}
+
+		if ( ! isset( $updates->{$property} ) || ! is_array( $updates->{$property} ) ) {
+			return $this->restore_removed_translations( $updates );
 		}
 
 		$removed = $updates->{$property};
@@ -194,7 +211,29 @@ class Hide_Blocked_Updates {
 			$updates->response[ $path ] = $offer;
 		}
 
-		return $updates;
+		return $this->restore_removed_translations( $updates );
+	}
+
+	/**
+	 * Put halted core offers back when the filtered copy itself is saved.
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public function restore_removed_core_offers( $updates ) {
+		$property = self::REMOVED_CORE_OFFERS_PROPERTY;
+		if ( ! is_object( $updates ) || ! isset( $updates->{$property} ) || ! is_array( $updates->{$property} ) ) {
+			return is_object( $updates ) ? $this->restore_removed_translations( $updates ) : $updates;
+		}
+
+		$removed = $updates->{$property};
+		unset( $updates->{$property} );
+
+		if ( ! isset( $updates->updates ) || ! is_array( $updates->updates ) || array() === $updates->updates ) {
+			$updates->updates = $removed;
+		}
+
+		return $this->restore_removed_translations( $updates );
 	}
 
 	/**
@@ -211,6 +250,9 @@ class Hide_Blocked_Updates {
 		}
 
 		$fully_blocked = 'theme' === $type ? Functions::theme_updates_fully_blocked() : Functions::plugin_updates_fully_blocked();
+		if ( Halt::is_active() ) {
+			$fully_blocked = true;
+		}
 		if ( $fully_blocked ) {
 			if ( array() === $updates->response ) {
 				return false;
@@ -256,9 +298,13 @@ class Hide_Blocked_Updates {
 			return false;
 		}
 
-		if ( Functions::translation_updates_fully_blocked() ) {
+		if ( Functions::translation_updates_fully_blocked() || Halt::is_active() ) {
 			if ( array() === $updates->translations ) {
 				return false;
+			}
+
+			if ( Halt::is_active() ) {
+				$updates->{self::REMOVED_TRANSLATIONS_PROPERTY} = $updates->translations;
 			}
 
 			$updates->translations = array();
@@ -282,6 +328,49 @@ class Hide_Blocked_Updates {
 		}
 
 		return $changed;
+	}
+
+	/**
+	 * Drop core version offers while updates are halted.
+	 *
+	 * @param object $updates Core update transient. Cloned by the caller.
+	 * @return bool True when the offer list changed.
+	 */
+	private function remove_halted_core_offers( object $updates ): bool {
+		if ( ! Halt::is_active() ) {
+			return false;
+		}
+
+		if ( ! isset( $updates->updates ) || ! is_array( $updates->updates ) || array() === $updates->updates ) {
+			return false;
+		}
+
+		$updates->{self::REMOVED_CORE_OFFERS_PROPERTY} = $updates->updates;
+		$updates->updates                              = array();
+
+		return true;
+	}
+
+	/**
+	 * Put halted translation offers back when the filtered copy itself is saved.
+	 *
+	 * @param object $updates Update transient being saved.
+	 * @return object Transient to store.
+	 */
+	private function restore_removed_translations( object $updates ): object {
+		$property = self::REMOVED_TRANSLATIONS_PROPERTY;
+		if ( ! isset( $updates->{$property} ) || ! is_array( $updates->{$property} ) ) {
+			return $updates;
+		}
+
+		$removed = $updates->{$property};
+		unset( $updates->{$property} );
+
+		if ( ! isset( $updates->translations ) || ! is_array( $updates->translations ) || array() === $updates->translations ) {
+			$updates->translations = $removed;
+		}
+
+		return $updates;
 	}
 
 	/**

@@ -49,6 +49,7 @@ class UninstallTest extends TestCase {
 				'updatebee_core_version',
 				'updatebee_delayed_plugin_updates',
 				'updatebee_delayed_theme_updates',
+				'updatebee_updates_halt',
 				'updatebee_plugin_cron_schedule',
 				'updatebee_theme_cron_schedule',
 				'updatebee_core_cron_schedule',
