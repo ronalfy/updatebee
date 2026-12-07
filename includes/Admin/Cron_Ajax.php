@@ -139,7 +139,14 @@ class Cron_Ajax {
 		);
 
 		$options = Updates_Cron::sanitize_schedule_input( $input );
-		Updates_Cron::save_cron_options( $context, $options );
+		$saved   = Updates_Cron::save_cron_options( $context, $options );
+		if ( is_wp_error( $saved ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $saved->get_error_message(),
+				)
+			);
+		}
 
 		wp_send_json_success( Updates_Cron::get_schedule_payload( $context ) );
 	}

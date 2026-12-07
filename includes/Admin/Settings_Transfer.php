@@ -62,17 +62,17 @@ class Settings_Transfer {
 	/**
 	 * Maximum uploaded file size in bytes.
 	 */
-	private const MAX_BYTES = 1048576;
+	public const MAX_BYTES = 1048576;
 
 	/**
 	 * Maximum JSON nesting depth.
 	 */
-	private const MAX_DEPTH = 8;
+	public const MAX_DEPTH = 8;
 
 	/**
 	 * Maximum items in a list or map.
 	 */
-	private const MAX_LIST = 500;
+	public const MAX_LIST = 500;
 
 	/**
 	 * Maximum email addresses in one list.
@@ -82,7 +82,7 @@ class Settings_Transfer {
 	/**
 	 * Maximum day count stored for delays and log retention.
 	 */
-	private const MAX_DAYS = 3650;
+	public const MAX_DAYS = 3650;
 
 	/**
 	 * Maximum note or keyword text length.
@@ -224,7 +224,7 @@ class Settings_Transfer {
 	 *
 	 * @return string|\WP_Error File contents, or an error.
 	 */
-	private static function read_uploaded_json() {
+	public static function read_uploaded_json() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Caller verifies the import nonce before this runs.
 		if ( ! isset( $_FILES['settings_file'] ) || ! is_array( $_FILES['settings_file'] ) ) {
 			return self::rejected();
@@ -339,7 +339,27 @@ class Settings_Transfer {
 	 * @return true|\WP_Error True on success.
 	 */
 	private static function apply_document( array $document ) {
-		if ( isset( $document['options'] ) && is_array( $document['options'] ) ) {
+		$writes_options    = isset( $document['options'] ) && is_array( $document['options'] );
+		$option_snapshot   = $writes_options ? get_site_option( Options::OPTIONS_KEY, false ) : false;
+		$writes_branding   = false;
+		$branding_snapshot = false;
+		if ( $writes_options ) {
+			foreach ( $document['options'] as $key => $value ) {
+				unset( $value );
+				if ( is_string( $key ) && Branding::is_branding_key( $key ) && ! self::is_excluded_option( $key ) && ! Branding::is_locked() ) {
+					$writes_branding = true;
+					break;
+				}
+			}
+		}
+		if ( $writes_branding ) {
+			$branding_snapshot = get_site_option( Branding::OPTION_KEY, false );
+		}
+
+		$email_snapshots    = self::email_snapshots( isset( $document['emails'] ) && is_array( $document['emails'] ) ? $document['emails'] : array() );
+		$schedule_snapshots = self::schedule_snapshots( isset( $document['schedules'] ) && is_array( $document['schedules'] ) ? $document['schedules'] : array() );
+
+		if ( $writes_options ) {
 			foreach ( $document['options'] as $key => $value ) {
 				if ( ! is_string( $key ) || self::is_excluded_option( $key ) ) {
 					continue;
@@ -382,7 +402,7 @@ class Settings_Transfer {
 
 				$saved = self::save_schedule( $context, $values );
 				if ( is_wp_error( $saved ) ) {
-					return $saved;
+					return self::restore_settings_snapshot( $writes_options, $option_snapshot, $writes_branding, $branding_snapshot, $email_snapshots, $schedule_snapshots, $saved );
 				}
 			}
 		}
@@ -792,7 +812,7 @@ class Settings_Transfer {
 	 * @param array<string, mixed> $values Raw fields.
 	 * @return array<string, mixed>|\WP_Error Sanitized fields.
 	 */
-	private static function parse_schedule_group( array $values ) {
+	public static function parse_schedule_group( array $values ) {
 		$defaults = self::schedule_defaults();
 		$clean    = array();
 
@@ -942,7 +962,10 @@ class Settings_Transfer {
 		}
 
 		$current = Updates_Cron::sanitize_schedule_input( $current );
-		Updates_Cron::save_cron_options( $context, $current );
+		$saved   = Updates_Cron::save_cron_options( $context, $current );
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
 
 		return true;
 	}
@@ -1200,7 +1223,7 @@ class Settings_Transfer {
 	 * @param mixed $value Raw value.
 	 * @return string|\WP_Error `on` or `off`.
 	 */
-	private static function parse_on_off( $value ) {
+	public static function parse_on_off( $value ) {
 		if ( ! is_string( $value ) || ! in_array( $value, array( 'on', 'off' ), true ) ) {
 			return self::rejected();
 		}
@@ -1230,7 +1253,7 @@ class Settings_Transfer {
 	 * @param int   $max   Maximum value.
 	 * @return int|\WP_Error Integer value.
 	 */
-	private static function parse_int( $value, int $min, int $max ) {
+	public static function parse_int( $value, int $min, int $max ) {
 		if ( ! is_int( $value ) || $value < $min || $value > $max ) {
 			return self::rejected();
 		}
@@ -1502,7 +1525,7 @@ class Settings_Transfer {
 	 * @param string $file Plugin file.
 	 * @return string|\WP_Error Plugin file.
 	 */
-	private static function parse_plugin_file( string $file ) {
+	public static function parse_plugin_file( string $file ) {
 		if ( strlen( $file ) > 200 || str_contains( $file, "\0" ) || str_contains( $file, '..' ) || str_contains( $file, '\\' ) ) {
 			return self::rejected();
 		}
@@ -1524,12 +1547,16 @@ class Settings_Transfer {
 	 * @param string $stylesheet Theme stylesheet.
 	 * @return string|\WP_Error Stylesheet.
 	 */
-	private static function parse_theme_stylesheet( string $stylesheet ) {
-		if ( strlen( $stylesheet ) > 100 || str_contains( $stylesheet, "\0" ) || str_contains( $stylesheet, '..' ) || str_contains( $stylesheet, '/' ) || str_contains( $stylesheet, '\\' ) ) {
+	public static function parse_theme_stylesheet( string $stylesheet ) {
+		if ( strlen( $stylesheet ) > 100 || str_contains( $stylesheet, "\0" ) || str_contains( $stylesheet, '..' ) || str_contains( $stylesheet, '\\' ) ) {
 			return self::rejected();
 		}
 
-		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]*$/', $stylesheet ) ) {
+		if ( substr_count( $stylesheet, '/' ) > 1 ) {
+			return self::rejected();
+		}
+
+		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9_-]*(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)?$/', $stylesheet ) ) {
 			return self::rejected();
 		}
 
@@ -1542,7 +1569,7 @@ class Settings_Transfer {
 	 * @param string $slug Locale slug.
 	 * @return string|\WP_Error Locale slug.
 	 */
-	private static function parse_translation_slug( string $slug ) {
+	public static function parse_translation_slug( string $slug ) {
 		if ( strlen( $slug ) > 32 || str_contains( $slug, "\0" ) ) {
 			return self::rejected();
 		}
@@ -1678,6 +1705,112 @@ class Settings_Transfer {
 	 */
 	private static function rejected(): \WP_Error {
 		return new \WP_Error( 'updatebee_settings_rejected', __( 'Settings file was rejected.', 'updatebee' ) );
+	}
+
+	/**
+	 * Email options and queues before this import changes them.
+	 *
+	 * @param array<string, mixed> $emails Email groups.
+	 * @return array<string, array{key: string, hook: string, option: mixed, events: array<int, mixed>}> Snapshots by group.
+	 */
+	private static function email_snapshots( array $emails ): array {
+		$snapshots = array();
+		foreach ( $emails as $group => $values ) {
+			unset( $values );
+			if ( ! is_string( $group ) ) {
+				continue;
+			}
+
+			$key  = self::email_option_key( $group );
+			$hook = self::email_cron_hook( $group );
+			if ( '' === $key || '' === $hook ) {
+				continue;
+			}
+
+			$snapshots[ $group ] = array(
+				'key'    => $key,
+				'hook'   => $hook,
+				'option' => get_site_option( $key, false ),
+				'events' => Updates_Cron::capture_hook_events( $hook ),
+			);
+		}
+
+		return $snapshots;
+	}
+
+	/**
+	 * Schedule options and queues before this import changes them.
+	 *
+	 * @param array<string, mixed> $schedules Schedule groups.
+	 * @return array<string, array{key: string, hook: string, option: mixed, events: array<int, mixed>}> Snapshots by context.
+	 */
+	private static function schedule_snapshots( array $schedules ): array {
+		$snapshots = array();
+		foreach ( $schedules as $context => $values ) {
+			unset( $values );
+			if ( ! is_string( $context ) || ! in_array( $context, Updates_Cron::get_contexts(), true ) ) {
+				continue;
+			}
+
+			$key  = Updates_Cron::get_option_key( $context );
+			$hook = Updates_Cron::get_cron_hook( $context );
+			if ( '' === $key || '' === $hook ) {
+				continue;
+			}
+
+			$snapshots[ $context ] = array(
+				'key'    => $key,
+				'hook'   => $hook,
+				'option' => get_site_option( $key, false ),
+				'events' => Updates_Cron::capture_hook_events( $hook ),
+			);
+		}
+
+		return $snapshots;
+	}
+
+	/**
+	 * Put back settings written before a schedule save failed.
+	 *
+	 * @param bool                                                                                      $writes_options     Whether main options were in the document.
+	 * @param mixed                                                                                     $option_snapshot    Main options before this import.
+	 * @param bool                                                                                      $writes_branding    Whether branding was written.
+	 * @param mixed                                                                                     $branding_snapshot  Branding before this import.
+	 * @param array<string, array{key: string, hook: string, option: mixed, events: array<int, mixed>}> $email_snapshots    Email snapshots.
+	 * @param array<string, array{key: string, hook: string, option: mixed, events: array<int, mixed>}> $schedule_snapshots Schedule snapshots.
+	 * @param \WP_Error                                                                                 $error              Error from the failed save.
+	 * @return \WP_Error The original error, or a repair error when a restore does not read back.
+	 */
+	private static function restore_settings_snapshot( bool $writes_options, $option_snapshot, bool $writes_branding, $branding_snapshot, array $email_snapshots, array $schedule_snapshots, \WP_Error $error ): \WP_Error {
+		$restored = true;
+		foreach ( array( $schedule_snapshots, $email_snapshots ) as $snapshots ) {
+			foreach ( $snapshots as $snapshot ) {
+				$saved = Updates_Cron::restore_saved_hook( $snapshot['key'], $snapshot['option'], $snapshot['hook'], $snapshot['events'] );
+				if ( is_wp_error( $saved ) ) {
+					$restored = false;
+				}
+			}
+		}
+
+		if ( $writes_branding && ! Updates_Cron::restore_site_option( Branding::OPTION_KEY, $branding_snapshot ) ) {
+			$restored = false;
+		}
+		if ( $writes_branding ) {
+			Branding::flush_cache();
+		}
+
+		if ( $writes_options && ! Updates_Cron::restore_site_option( Options::OPTIONS_KEY, $option_snapshot ) ) {
+			$restored = false;
+		}
+		if ( $writes_options ) {
+			Options::flush_cache();
+		}
+
+		if ( ! $restored ) {
+			return new \WP_Error( 'updatebee_cron_schedule_needs_repair', __( 'The previous schedule could not be restored. Repair the schedule.', 'updatebee' ) );
+		}
+
+		return $error;
 	}
 
 	/**

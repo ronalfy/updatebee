@@ -83,6 +83,9 @@ interface UpdateBeeTools {
 	hideCauNonce: string;
 	exportSettingsNonce: string;
 	importSettingsNonce: string;
+	exportPolicyNonce: string;
+	previewPolicyNonce: string;
+	applyPolicyNonce: string;
 	pluginName: string;
 	updatesHalt: {
 		active: boolean;

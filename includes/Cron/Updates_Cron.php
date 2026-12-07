@@ -178,23 +178,318 @@ class Updates_Cron {
 	 *
 	 * @param string               $context plugins|themes|core.
 	 * @param array<string, mixed> $options Options to save.
+	 * @return true|\WP_Error True when the replacement event is scheduled.
 	 */
-	public static function save_cron_options( string $context, array $options ): void {
-		$key = self::get_option_key( $context );
+	public static function save_cron_options( string $context, array $options ) {
+		$key             = self::get_option_key( $context );
+		$hook            = self::get_cron_hook( $context );
+		$previous_option = get_site_option( $key, false );
+		$previous_events = self::snapshot_hook_events( $hook );
 		update_site_option( $key, $options );
-		self::set_cron_events( $context );
+		$stored = get_site_option( $key, false );
+		if ( ! self::stored_schedule_matches( $stored, $options ) ) {
+			if ( $stored === $previous_option ) {
+				return self::schedule_failed();
+			}
+
+			if ( ! self::restore_cron_option( $key, $previous_option ) ) {
+				return self::schedule_needs_repair();
+			}
+
+			return self::schedule_failed();
+		}
+
+		$scheduled_at = null;
+		if ( ! self::set_cron_events( $context, $scheduled_at ) || ! self::hook_has_single_event( $hook, $options, $scheduled_at ) ) {
+			$restored = self::rollback_save( $key, $previous_option, $hook, $previous_events );
+			if ( is_wp_error( $restored ) ) {
+				return $restored;
+			}
+
+			return self::schedule_failed();
+		}
+
+		return true;
+	}
+
+	/**
+	 * Events currently queued for one hook.
+	 *
+	 * @param string $hook Cron hook.
+	 * @return array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> Snapshotted events.
+	 */
+	public static function capture_hook_events( string $hook ): array {
+		return self::snapshot_hook_events( $hook );
+	}
+
+	/**
+	 * Put back a site option and hook queue captured before a save.
+	 *
+	 * @param string            $option_key      Site option key.
+	 * @param mixed             $previous_option Previous value, or false when nothing was stored.
+	 * @param string            $hook            Cron hook.
+	 * @param array<int, mixed> $previous_events Snapshotted events.
+	 * @return true|\WP_Error True when the snapshot is stored again.
+	 */
+	public static function restore_saved_hook( string $option_key, $previous_option, string $hook, array $previous_events ) {
+		return self::rollback_save( $option_key, $previous_option, $hook, $previous_events );
+	}
+
+	/**
+	 * Put back a site option captured before a save.
+	 *
+	 * @param string $key      Site option key.
+	 * @param mixed  $previous Previous value, or false when nothing was stored.
+	 * @return bool True when the previous value is stored.
+	 */
+	public static function restore_site_option( string $key, $previous ): bool {
+		return self::restore_cron_option( $key, $previous );
+	}
+
+	/**
+	 * Events currently queued for one hook.
+	 *
+	 * @param string $hook Cron hook.
+	 * @return array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> Snapshotted events.
+	 */
+	private static function snapshot_hook_events( string $hook ): array {
+		$cron   = _get_cron_array();
+		$events = array();
+		if ( ! is_array( $cron ) ) {
+			return $events;
+		}
+
+		foreach ( $cron as $timestamp => $hooks ) {
+			if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+				continue;
+			}
+
+			foreach ( $hooks[ $hook ] as $event ) {
+				if ( ! is_array( $event ) ) {
+					continue;
+				}
+
+				$events[] = array(
+					'timestamp' => (int) $timestamp,
+					'schedule'  => isset( $event['schedule'] ) ? (string) $event['schedule'] : '',
+					'args'      => isset( $event['args'] ) && is_array( $event['args'] ) ? $event['args'] : array(),
+				);
+			}
+		}
+
+		return $events;
+	}
+
+	/**
+	 * Whether the stored option still contains the schedule that was requested.
+	 *
+	 * @param mixed                $stored  Value read back from the site option.
+	 * @param array<string, mixed> $options Requested schedule.
+	 * @return bool True when every requested field matches.
+	 */
+	private static function stored_schedule_matches( $stored, array $options ): bool {
+		if ( ! is_array( $stored ) ) {
+			return false;
+		}
+
+		foreach ( $options as $field => $value ) {
+			if ( ! is_string( $field ) || ! array_key_exists( $field, $stored ) ) {
+				return false;
+			}
+
+			if ( 'days_list' === $field && is_array( $value ) && is_array( $stored[ $field ] ) ) {
+				$left  = array_values( $value );
+				$right = array_values( $stored[ $field ] );
+				sort( $left );
+				sort( $right );
+				if ( $left !== $right ) {
+					return false;
+				}
+				continue;
+			}
+
+			if ( $stored[ $field ] !== $value ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether the hook has one event on the requested recurrence.
+	 *
+	 * @param string               $hook      Cron hook.
+	 * @param array<string, mixed> $options   Requested schedule.
+	 * @param int|null             $timestamp Timestamp passed to WordPress, when this save has one.
+	 * @return bool True when that single event is queued.
+	 */
+	private static function hook_has_single_event( string $hook, array $options, ?int $timestamp = null ): bool {
+		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$events   = self::snapshot_hook_events( $hook );
+		if ( 1 !== count( $events ) ) {
+			return false;
+		}
+
+		if ( 'updatebee-' . $schedule !== $events[0]['schedule'] ) {
+			return false;
+		}
+
+		if ( null !== $timestamp && $events[0]['timestamp'] !== $timestamp ) {
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Put the previous schedule option back.
+	 *
+	 * @param string $key      Site option key.
+	 * @param mixed  $previous Previous value, or false when nothing was stored.
+	 * @return bool True when the previous value is what is stored.
+	 */
+	private static function restore_cron_option( string $key, $previous ): bool {
+		$stored = get_site_option( $key, false );
+		if ( $stored === $previous ) {
+			return true;
+		}
+
+		if ( false === $previous || null === $previous ) {
+			delete_site_option( $key );
+			$after = get_site_option( $key, false );
+
+			return false === $after || null === $after;
+		}
+
+		update_site_option( $key, $previous );
+
+		return get_site_option( $key, false ) === $previous;
+	}
+
+	/**
+	 * Restore a failed save without clearing a queue that is already unchanged.
+	 *
+	 * @param string            $key             Site option key.
+	 * @param mixed             $previous_option Previous option value.
+	 * @param string            $hook            Cron hook.
+	 * @param array<int, mixed> $previous_events Snapshotted events.
+	 * @return true|\WP_Error True when the snapshot is stored again.
+	 */
+	private static function rollback_save( string $key, $previous_option, string $hook, array $previous_events ) {
+		$option_ok = self::restore_cron_option( $key, $previous_option );
+		$queue_ok  = self::events_match( self::snapshot_hook_events( $hook ), $previous_events );
+		if ( ! $queue_ok ) {
+			self::restore_hook_events( $hook, $previous_events );
+			$queue_ok = self::events_match( self::snapshot_hook_events( $hook ), $previous_events );
+		}
+
+		if ( ! $option_ok || ! $queue_ok ) {
+			return self::schedule_needs_repair();
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether two hook snapshots contain the same events.
+	 *
+	 * @param array<int, mixed> $left  Current events.
+	 * @param array<int, mixed> $right Expected events.
+	 * @return bool True when every timestamp, schedule, and argument list matches.
+	 */
+	private static function events_match( array $left, array $right ): bool {
+		return self::normalized_events( $left ) === self::normalized_events( $right );
+	}
+
+	/**
+	 * Sortable event rows.
+	 *
+	 * @param array<int, mixed> $events Hook events.
+	 * @return array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> Normalized rows.
+	 */
+	private static function normalized_events( array $events ): array {
+		$rows = array();
+		foreach ( $events as $event ) {
+			if ( ! is_array( $event ) ) {
+				continue;
+			}
+
+			$rows[] = array(
+				'timestamp' => isset( $event['timestamp'] ) ? (int) $event['timestamp'] : 0,
+				'schedule'  => isset( $event['schedule'] ) ? (string) $event['schedule'] : '',
+				'args'      => isset( $event['args'] ) && is_array( $event['args'] ) ? $event['args'] : array(),
+			);
+		}
+
+		usort(
+			$rows,
+			static function ( array $left, array $right ): int {
+				if ( $left['timestamp'] === $right['timestamp'] ) {
+					return strcmp( $left['schedule'], $right['schedule'] );
+				}
+
+				return $left['timestamp'] < $right['timestamp'] ? -1 : 1;
+			}
+		);
+
+		return $rows;
+	}
+
+	/**
+	 * Ordinary schedule save failure.
+	 *
+	 * @return \WP_Error Save error.
+	 */
+	private static function schedule_failed(): \WP_Error {
+		return new \WP_Error( 'updatebee_cron_schedule_failed', __( 'The update schedule could not be saved.', 'updatebee' ) );
+	}
+
+	/**
+	 * The previous schedule is no longer stored.
+	 *
+	 * @return \WP_Error Repair error.
+	 */
+	private static function schedule_needs_repair(): \WP_Error {
+		return new \WP_Error( 'updatebee_cron_schedule_needs_repair', __( 'The previous schedule could not be restored. Repair the schedule.', 'updatebee' ) );
+	}
+
+	/**
+	 * Replace the hook queue with a snapshot.
+	 *
+	 * @param string            $hook   Cron hook.
+	 * @param array<int, mixed> $events Previous events.
+	 */
+	private static function restore_hook_events( string $hook, array $events ): void {
+		wp_clear_scheduled_hook( $hook );
+		foreach ( $events as $event ) {
+			$timestamp = (int) $event['timestamp'];
+			$schedule  = (string) $event['schedule'];
+			$args      = $event['args'];
+			if ( '' === $schedule ) {
+				wp_schedule_single_event( $timestamp, $hook, $args );
+				continue;
+			}
+
+			wp_schedule_event( $timestamp, $schedule, $hook, $args );
+		}
 	}
 
 	/**
 	 * Apply saved schedule to WordPress cron for one context.
 	 *
-	 * @param string $context plugins|themes|core.
+	 * @param string   $context      plugins|themes|core.
+	 * @param int|null $scheduled_at Timestamp passed to WordPress for this save.
+	 * @return bool True when the replacement event is scheduled.
 	 */
-	public static function set_cron_events( string $context ): void {
-		$options = self::get_cron_options( $context );
-		$hook    = self::get_cron_hook( $context );
+	public static function set_cron_events( string $context, ?int &$scheduled_at = null ): bool {
+		$scheduled_at = null;
+		$options      = self::get_cron_options( $context );
+		$hook         = self::get_cron_hook( $context );
+		$saved        = Schedules::set_cron_events( $options, $hook );
+		$scheduled_at = Schedules::last_scheduled_timestamp();
 
-		Schedules::set_cron_events( $options, $hook );
+		return $saved;
 	}
 
 	/**
@@ -240,6 +535,20 @@ class Updates_Cron {
 	public static function get_next_cron_event( string $context ) {
 		$hook = self::get_cron_hook( $context );
 		return self::get_next_cron_event_for_hook( $hook );
+	}
+
+	/**
+	 * Whether the saved schedule already has its one queued event.
+	 *
+	 * @param string $context plugins|themes|core.
+	 * @return bool True when the hook has one updatebee event for that schedule.
+	 */
+	public static function saved_event_is_queued( string $context ): bool {
+		if ( ! in_array( $context, self::get_contexts(), true ) ) {
+			return false;
+		}
+
+		return self::hook_has_single_event( self::get_cron_hook( $context ), self::get_cron_options( $context ) );
 	}
 
 	/**

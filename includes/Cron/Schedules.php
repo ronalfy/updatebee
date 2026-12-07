@@ -18,6 +18,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Schedules {
 
 	/**
+	 * Timestamp last passed to WordPress by schedule_event().
+	 *
+	 * @var int|null
+	 */
+	private static $last_scheduled_timestamp = null;
+
+	/**
 	 * Register custom cron intervals.
 	 */
 	public function run(): void {
@@ -78,7 +85,7 @@ class Schedules {
 	 * @param array<string, mixed> $options Saved schedule options.
 	 * @param string               $action  Cron hook name.
 	 */
-	public static function set_hourly_cron( int $hours, array $options, string $action ): void {
+	public static function set_hourly_cron( int $hours, array $options, string $action ): bool {
 		unset( $hours );
 		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
 
@@ -93,7 +100,7 @@ class Schedules {
 			}
 		}
 
-		self::schedule_event( $cron_timestamp, $schedule, $action );
+		return self::schedule_event( $cron_timestamp, $schedule, $action );
 	}
 
 	/**
@@ -102,7 +109,7 @@ class Schedules {
 	 * @param array<string, mixed> $options Saved schedule options.
 	 * @param string               $action  Cron hook name.
 	 */
-	public static function set_daily_cron( array $options, string $action ): void {
+	public static function set_daily_cron( array $options, string $action ): bool {
 		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'daily';
 
 		$cron_date_time = self::calculate_next_event( $options, false );
@@ -116,7 +123,7 @@ class Schedules {
 			}
 		}
 
-		self::schedule_event( $cron_date_time, $schedule, $action );
+		return self::schedule_event( $cron_date_time, $schedule, $action );
 	}
 
 	/**
@@ -125,7 +132,7 @@ class Schedules {
 	 * @param array<string, mixed> $options Saved schedule options.
 	 * @param string               $action  Cron hook name.
 	 */
-	public static function set_weekly_cron( array $options, string $action ): void {
+	public static function set_weekly_cron( array $options, string $action ): bool {
 		$schedule    = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'weekly';
 		$time        = isset( $options['start_time'] ) ? (string) $options['start_time'] : '00:00';
 		$day_of_week = ucfirst( isset( $options['day'] ) ? (string) $options['day'] : 'sunday' );
@@ -138,7 +145,7 @@ class Schedules {
 			$cron_schedule_date_time += 7 * DAY_IN_SECONDS;
 		}
 
-		self::schedule_event( $cron_schedule_date_time, $schedule, $action );
+		return self::schedule_event( $cron_schedule_date_time, $schedule, $action );
 	}
 
 	/**
@@ -147,7 +154,7 @@ class Schedules {
 	 * @param array<string, mixed> $options Saved schedule options.
 	 * @param string               $action  Cron hook name.
 	 */
-	public static function set_biweekly_cron( array $options, string $action ): void {
+	public static function set_biweekly_cron( array $options, string $action ): bool {
 		$schedule         = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'two-weeks';
 		$time             = isset( $options['start_time'] ) ? (string) $options['start_time'] : '00:00';
 		$user_week_number = absint( $options['week'] ?? 1 );
@@ -162,7 +169,7 @@ class Schedules {
 			$cron_schedule_date_time += 7 * DAY_IN_SECONDS;
 		}
 
-		self::schedule_event( $cron_schedule_date_time, $schedule, $action );
+		return self::schedule_event( $cron_schedule_date_time, $schedule, $action );
 	}
 
 	/**
@@ -171,7 +178,7 @@ class Schedules {
 	 * @param array<string, mixed> $options Saved schedule options.
 	 * @param string               $action  Cron hook name.
 	 */
-	public static function set_monthly_cron( array $options, string $action ): void {
+	public static function set_monthly_cron( array $options, string $action ): bool {
 		$schedule        = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'monthly';
 		$time            = isset( $options['start_time'] ) ? (string) $options['start_time'] : '00:00';
 		$user_day_number = absint( $options['day_num'] ?? 1 );
@@ -180,7 +187,7 @@ class Schedules {
 		$gmt_offset                   = HOUR_IN_SECONDS * (float) get_option( 'gmt_offset' );
 		$cron_schedule_date_time      = (int) ( $cron_schedule_user_date_time - $gmt_offset );
 
-		self::schedule_event( $cron_schedule_date_time, $schedule, $action );
+		return self::schedule_event( $cron_schedule_date_time, $schedule, $action );
 	}
 
 	/**
@@ -189,10 +196,23 @@ class Schedules {
 	 * @param int    $timestamp Unix timestamp for first run.
 	 * @param string $schedule  Schedule slug without prefix.
 	 * @param string $action    Cron hook name.
+	 * @return bool True when WordPress accepted the event.
 	 */
-	public static function schedule_event( int $timestamp, string $schedule, string $action ): void {
-		$schedule_name = 'updatebee-' . $schedule;
-		wp_schedule_event( $timestamp, $schedule_name, $action );
+	public static function schedule_event( int $timestamp, string $schedule, string $action ): bool {
+		self::$last_scheduled_timestamp = $timestamp;
+		$schedule_name                  = 'updatebee-' . $schedule;
+		$scheduled                      = wp_schedule_event( $timestamp, $schedule_name, $action );
+
+		return true === $scheduled;
+	}
+
+	/**
+	 * Timestamp captured for the latest schedule_event() call.
+	 *
+	 * @return int|null Unix timestamp, or null when no event was requested.
+	 */
+	public static function last_scheduled_timestamp(): ?int {
+		return self::$last_scheduled_timestamp;
 	}
 
 	/**
@@ -200,43 +220,52 @@ class Schedules {
 	 *
 	 * @param array<string, mixed> $options Saved email options.
 	 * @param string               $action  Cron hook name.
+	 * @return bool True when the replacement event is scheduled.
 	 */
-	public static function set_cron_events( array $options, string $action ): void {
-		wp_clear_scheduled_hook( $action );
+	public static function set_cron_events( array $options, string $action ): bool {
+		self::$last_scheduled_timestamp = null;
+		$cleared                        = wp_clear_scheduled_hook( $action );
+		if ( false === $cleared ) {
+			return false;
+		}
 
-		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$schedule  = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$scheduled = false;
 
 		switch ( $schedule ) {
 			case 'hourly':
-				self::set_hourly_cron( 1, $options, $action );
+				$scheduled = self::set_hourly_cron( 1, $options, $action );
 				break;
 			case 'two-hours':
-				self::set_hourly_cron( 2, $options, $action );
+				$scheduled = self::set_hourly_cron( 2, $options, $action );
 				break;
 			case 'three-hours':
-				self::set_hourly_cron( 3, $options, $action );
+				$scheduled = self::set_hourly_cron( 3, $options, $action );
 				break;
 			case 'six-hours':
-				self::set_hourly_cron( 6, $options, $action );
+				$scheduled = self::set_hourly_cron( 6, $options, $action );
 				break;
 			case 'twelve-hours':
-				self::set_hourly_cron( 12, $options, $action );
+				$scheduled = self::set_hourly_cron( 12, $options, $action );
 				break;
 			case 'daily':
-				self::set_daily_cron( $options, $action );
+				$scheduled = self::set_daily_cron( $options, $action );
 				break;
 			case 'weekly':
-				self::set_weekly_cron( $options, $action );
+				$scheduled = self::set_weekly_cron( $options, $action );
 				break;
 			case 'two-weeks':
-				self::set_biweekly_cron( $options, $action );
+				$scheduled = self::set_biweekly_cron( $options, $action );
 				break;
 			case 'monthly':
-				self::set_monthly_cron( $options, $action );
+				$scheduled = self::set_monthly_cron( $options, $action );
 				break;
 			default:
+				$scheduled = false;
 				break;
 		}
+
+		return $scheduled;
 	}
 
 	/**
