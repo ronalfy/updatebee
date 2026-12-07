@@ -58,6 +58,13 @@ class PolicyTransferTest extends TestCase {
 	public int $fail_table_write_number = 0;
 
 	/**
+	 * Table write numbers that should fail. Combined with fail_table_write_number.
+	 *
+	 * @var array<int, int>
+	 */
+	public array $fail_table_write_numbers = array();
+
+	/**
 	 * Delay and untested writes seen during an apply.
 	 *
 	 * @var int
@@ -84,6 +91,34 @@ class PolicyTransferTest extends TestCase {
 	 * @var int
 	 */
 	public int $clear_hook_failures_remaining = 0;
+
+	/**
+	 * When true, sanitize_title( '.' ) is empty, matching WordPress.
+	 *
+	 * @var bool
+	 */
+	public bool $empty_root_plugin_block = false;
+
+	/**
+	 * Plugin files removed by the all_plugins filter.
+	 *
+	 * @var array<int, string>
+	 */
+	public array $hidden_plugin_files = array();
+
+	/**
+	 * 1-based updatebee_options write that should fail. Zero disables the failure.
+	 *
+	 * @var int
+	 */
+	public int $fail_option_write_number = 0;
+
+	/**
+	 * Option writes seen for updatebee_options in this test.
+	 *
+	 * @var int
+	 */
+	public int $option_write_count = 0;
 
 	/**
 	 * When true, cron option writes are ignored.
@@ -145,10 +180,15 @@ class PolicyTransferTest extends TestCase {
 		$this->delay_rows                    = array();
 		$this->plugin_rows                   = array();
 		$this->fail_table_write_number       = 0;
+		$this->fail_table_write_numbers      = array();
 		$this->table_write_count             = 0;
 		$this->scheduled_events              = 0;
 		$this->schedule_event_fails          = false;
 		$this->clear_hook_failures_remaining = 0;
+		$this->empty_root_plugin_block       = false;
+		$this->hidden_plugin_files           = array();
+		$this->fail_option_write_number      = 0;
+		$this->option_write_count            = 0;
 		$this->cron_option_write_fails       = false;
 		$this->cron_events                   = array();
 		$this->table_writes                  = array();
@@ -237,11 +277,13 @@ class PolicyTransferTest extends TestCase {
 		$this->assertIsArray( $preview );
 		$this->assertSame( 'America/Chicago', $preview['timezone'] );
 		$proposed = array();
+		$labels   = array();
 		foreach ( $preview['settings'] as $row ) {
 			$this->assertIsArray( $row );
 			$proposed[] = $row['proposed'];
+			$labels[]   = $row['label'] . ':' . $row['proposed'];
 		}
-		$this->assertContains( 'Patches only', $proposed );
+		$this->assertContains( 'Plugin patches only:On', $labels );
 		$this->assertContains( '3 days', $proposed );
 		$schedule = '';
 		foreach ( $preview['settings'] as $row ) {
@@ -832,6 +874,34 @@ class PolicyTransferTest extends TestCase {
 		$this->assertSame( array(), $this->cron_events );
 
 		$this->schedule_event_fails = false;
+		$this->cron_events          = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$retried                    = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'weekly',
+							'day'        => 'tuesday',
+							'start_time' => '02:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $retried );
+		$this->assertContains( 'updatebee-weekly', $this->queued_schedules( 'wp_update_plugins' ) );
+
+		$this->schedule_event_fails = false;
 		$this->cron_options         = array(
 			'schedule'   => 'twelve-hours',
 			'day'        => 'sunday',
@@ -892,6 +962,41 @@ class PolicyTransferTest extends TestCase {
 		);
 		$this->assertIsArray( $repaired );
 		$this->assertSame( 1, $this->scheduled_events );
+
+		$this->cron_options = array(
+			'schedule'   => 'weekly',
+			'day'        => 'tuesday',
+			'week'       => '1',
+			'start_time' => '02:00',
+			'day_num'    => '1',
+			'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+		);
+		$this->cron_events  = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$replaced           = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'schedules' => array(
+						'plugins' => array(
+							'schedule'   => 'weekly',
+							'day'        => 'tuesday',
+							'start_time' => '02:00',
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $replaced );
+		$this->assertSame( array( 'updatebee-weekly' ), $this->queued_schedules( 'wp_update_plugins' ) );
 	}
 
 	/**
@@ -1174,6 +1279,338 @@ class PolicyTransferTest extends TestCase {
 	}
 
 	/**
+	 * A root plugin file cannot store a block, and its other fields still apply.
+	 */
+	public function test_unsupported_root_plugin_block_is_skipped_and_other_fields_apply(): void {
+		$this->empty_root_plugin_block = true;
+		$this->installed_plugins       = array(
+			'hello.php' => array( 'Name' => 'Hello Dolly' ),
+		);
+		$preview                       = Policy_Transfer::preview_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'hello.php' => array(
+							'blocked'     => true,
+							'auto_update' => true,
+						),
+					),
+				)
+			)
+		);
+		$this->assertIsArray( $preview );
+		$unsupported = '';
+		$addition    = '';
+		foreach ( $preview['settings'] as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && 'unsupported-block:hello.php' === $row['id'] ) {
+				$unsupported = (string) $row['proposed'];
+			}
+		}
+		foreach ( $preview['additions'] as $row ) {
+			if ( is_array( $row ) && isset( $row['id'] ) && 'hello.php' === $row['id'] ) {
+				$addition = (string) $row['proposed'];
+			}
+		}
+		$this->assertSame( 'Unsupported', $unsupported );
+		$this->assertStringNotContainsString( 'Blocked', $addition );
+
+		$applied = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'hello.php' => array(
+							'blocked'     => true,
+							'auto_update' => true,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $applied );
+		$this->assertContains( 'hello.php', $applied['applied'] );
+		$this->assertNotContains( 'hello.php', $applied['skipped'] );
+		$this->assertContains( 'hello.php', $this->stored_options['auto_update_plugins'] );
+		$this->assertNotContains( '', $this->stored_options['blocked_plugins'] ?? array() );
+
+		$block_only = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'hello.php' => array(
+							'blocked' => true,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $block_only );
+		$this->assertContains( 'hello.php', $block_only['skipped'] );
+		$this->assertNotContains( 'hello.php', $block_only['applied'] );
+	}
+
+	/**
+	 * A shared theme key changes only when every theme that uses it accepts.
+	 */
+	public function test_shared_theme_block_names_the_omitted_theme(): void {
+		$this->installed_themes = array(
+			'ThemeOne' => (object) array( 'Name' => 'One' ),
+			'themeone' => (object) array( 'Name' => 'Two' ),
+		);
+		$raw                    = $this->policy_json(
+			array(
+				'themes' => array(
+					'ThemeOne' => array(
+						'blocked' => true,
+					),
+				),
+			)
+		);
+		$preview                = Policy_Transfer::preview_json( $raw );
+		$this->assertIsArray( $preview );
+		$ids = array();
+		foreach ( $preview['conflicts'] as $row ) {
+			$this->assertIsArray( $row );
+			$ids[] = $row['id'];
+		}
+		$this->assertContains( 'themeone', $ids );
+
+		$kept = Policy_Transfer::apply_json(
+			$raw,
+			array(
+				'themes' => array(
+					'themeone' => 'keep',
+				),
+			),
+			$preview['revision']
+		);
+		$this->assertIsArray( $kept );
+		$this->assertNotContains( 'themeone', $this->stored_options['blocked_themes'] ?? array() );
+
+		$this->installed_themes = array(
+			'OnlyOne' => (object) array( 'Name' => 'Only' ),
+		);
+		$one                    = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'themes' => array(
+						'OnlyOne' => array(
+							'blocked' => true,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $one );
+		$this->assertContains( 'onlyone', $this->stored_options['blocked_themes'] );
+	}
+
+	/**
+	 * The mode row stays, and flags it does not describe are still shown.
+	 */
+	public function test_mode_preview_shows_flags_the_mode_does_not_disclose(): void {
+		$both    = Policy_Transfer::preview_json(
+			$this->policy_json(
+				array(
+					'options' => array(
+						'plugin_updates_disabled' => 'on',
+						'plugin_auto_updates'     => 'on',
+					),
+				)
+			)
+		);
+		$patches = Policy_Transfer::preview_json(
+			$this->policy_json(
+				array(
+					'options' => array(
+						'plugin_auto_updates'              => 'on',
+						'plugin_auto_updates_patches_only' => 'on',
+					),
+				)
+			)
+		);
+		$this->assertIsArray( $both );
+		$this->assertIsArray( $patches );
+		$both_proposed    = array();
+		$patches_proposed = array();
+		$patches_labels   = array();
+		foreach ( $both['settings'] as $row ) {
+			$this->assertIsArray( $row );
+			$both_proposed[] = $row['proposed'];
+			if ( isset( $row['id'] ) && 'plugin_auto_updates' === $row['id'] ) {
+				$both_proposed[] = 'auto:' . $row['proposed'];
+			}
+		}
+		foreach ( $patches['settings'] as $row ) {
+			$this->assertIsArray( $row );
+			$patches_proposed[] = $row['proposed'];
+			$patches_labels[]   = $row['label'] . ':' . $row['proposed'];
+		}
+		$this->assertContains( 'Disabled', $both_proposed );
+		$this->assertContains( 'auto:On', $both_proposed );
+		$this->assertContains( 'Automatic', $patches_proposed );
+		$this->assertContains( 'Plugin patches only:On', $patches_labels );
+	}
+
+	/**
+	 * A delay above the import maximum is clamped on save and on export.
+	 */
+	public function test_delay_above_the_maximum_exports_a_policy_import_accepts(): void {
+		$saved = \UpdateBee\Tables\Table_Plugins::save_delay_settings( 'akismet/akismet.php', 4000 );
+		$this->assertIsArray( $saved );
+		$this->assertSame( 3650, $saved['delay_days'] );
+
+		$this->delay_rows = array(
+			array(
+				'plugin_slug'            => 'akismet/akismet.php',
+				'delay_days'             => 4000,
+				'block_untested_updates' => null,
+			),
+		);
+		$encoded          = Policy_Transfer::export_json();
+		$this->assertIsString( $encoded );
+		$document = json_decode( $encoded, true );
+		$this->assertIsArray( $document );
+		$this->assertSame( 3650, $document['plugins']['akismet/akismet.php']['delay_days'] );
+
+		$this->delay_rows        = array();
+		$this->plugin_rows       = array();
+		$this->installed_plugins = array(
+			'akismet/akismet.php' => array( 'Name' => 'Akismet' ),
+		);
+		$imported                = Policy_Transfer::apply_json( $encoded, array() );
+		$this->assertIsArray( $imported );
+	}
+
+	/**
+	 * A later list write restores the lists that already changed.
+	 */
+	public function test_list_write_failure_restores_the_lists_already_saved(): void {
+		$this->installed_plugins        = array(
+			'hello.php' => array( 'Name' => 'Hello Dolly' ),
+		);
+		$this->fail_option_write_number = 2;
+		$result                         = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'hello.php' => array(
+							'auto_update' => true,
+							'blocked'     => true,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertNotContains( 'hello.php', $this->stored_options['auto_update_plugins'] ?? array() );
+		$this->assertNotContains( '.', $this->stored_options['blocked_plugins'] ?? array() );
+	}
+
+	/**
+	 * A failed table restore does not skip the remaining undo rows.
+	 */
+	public function test_table_rollback_continues_after_a_restore_failure(): void {
+		$this->installed_plugins        = array(
+			'a/a.php' => array( 'Name' => 'A' ),
+			'b/b.php' => array( 'Name' => 'B' ),
+			'c/c.php' => array( 'Name' => 'C' ),
+		);
+		$this->plugin_rows              = array(
+			'a/a.php' => array(
+				'notes'                  => 'keep',
+				'delay_days'             => null,
+				'block_untested_updates' => null,
+			),
+			'b/b.php' => array(
+				'notes'                  => 'keep',
+				'delay_days'             => null,
+				'block_untested_updates' => null,
+			),
+			'c/c.php' => array(
+				'notes'                  => 'keep',
+				'delay_days'             => null,
+				'block_untested_updates' => null,
+			),
+		);
+		$this->fail_table_write_numbers = array( 3, 4 );
+		$result                         = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'a/a.php' => array(
+							'delay_days' => 4,
+						),
+						'b/b.php' => array(
+							'delay_days' => 4,
+						),
+						'c/c.php' => array(
+							'delay_days' => 4,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertNull( $this->plugin_rows['a/a.php']['delay_days'] );
+		$this->assertSame( 4, $this->plugin_rows['b/b.php']['delay_days'] );
+		$this->assertNull( $this->plugin_rows['c/c.php']['delay_days'] );
+	}
+
+	/**
+	 * A plugin hidden by all_plugins still keeps a shared directory block from clearing.
+	 */
+	public function test_hidden_plugin_sibling_keeps_the_shared_block(): void {
+		$this->installed_plugins   = array(
+			'suite/main.php'  => array( 'Name' => 'Main' ),
+			'suite/extra.php' => array( 'Name' => 'Extra' ),
+		);
+		$this->hidden_plugin_files = array( 'suite/extra.php' );
+		$this->stored_options      = array(
+			'blocked_plugins' => array( 'suite' ),
+		);
+		$result                    = Policy_Transfer::apply_json(
+			$this->policy_json(
+				array(
+					'plugins' => array(
+						'suite/main.php' => array(
+							'blocked' => false,
+						),
+					),
+				)
+			),
+			array()
+		);
+		$this->assertIsArray( $result );
+		$this->assertContains( 'suite', $this->stored_options['blocked_plugins'] );
+	}
+
+	/**
+	 * Schedules currently queued for one hook.
+	 *
+	 * @param string $hook Cron hook.
+	 * @return array<int, string> Recurrence names.
+	 */
+	private function queued_schedules( string $hook ): array {
+		$queued = array();
+		foreach ( $this->cron_events as $hooks ) {
+			if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+				continue;
+			}
+			foreach ( $hooks[ $hook ] as $event ) {
+				if ( is_array( $event ) && isset( $event['schedule'] ) ) {
+					$queued[] = (string) $event['schedule'];
+				}
+			}
+		}
+		return $queued;
+	}
+
+	/**
 	 * Policy document used by the example in the feature request.
 	 *
 	 * @return array<string, mixed> Document without the format envelope.
@@ -1245,7 +1682,16 @@ class PolicyTransferTest extends TestCase {
 	private function stub_environment(): void {
 		$test = $this;
 
-		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		MonkeyFunctions\when( 'apply_filters' )->alias(
+			static function ( $hook, $value ) use ( $test ) {
+				if ( 'all_plugins' === $hook && is_array( $value ) ) {
+					foreach ( $test->hidden_plugin_files as $file ) {
+						unset( $value[ $file ] );
+					}
+				}
+				return $value;
+			}
+		);
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(
 			static function ( $args, $defaults ) {
 				if ( ! is_array( $args ) ) {
@@ -1263,8 +1709,12 @@ class PolicyTransferTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'sanitize_title' )->alias(
-			static function ( $value ) {
-				return strtolower( (string) $value );
+			static function ( $value ) use ( $test ) {
+				$value = (string) $value;
+				if ( $test->empty_root_plugin_block && '.' === $value ) {
+					return '';
+				}
+				return strtolower( $value );
 			}
 		);
 		MonkeyFunctions\when( 'get_option' )->alias(
@@ -1301,7 +1751,7 @@ class PolicyTransferTest extends TestCase {
 			static function ( $hook ) use ( $test ) {
 				if ( $test->clear_hook_failures_remaining > 0 ) {
 					--$test->clear_hook_failures_remaining;
-					return 0;
+					return false;
 				}
 
 				foreach ( $test->cron_events as $timestamp => $hooks ) {
@@ -1369,6 +1819,10 @@ class PolicyTransferTest extends TestCase {
 			static function ( $key, $value ) use ( $test ) {
 				$test->wrote_option = true;
 				if ( 'updatebee_options' === $key && is_array( $value ) ) {
+					++$test->option_write_count;
+					if ( $test->fail_option_write_number === $test->option_write_count ) {
+						return false;
+					}
 					$test->stored_options = $value;
 				}
 				if ( in_array( $key, array( 'updatebee_plugin_cron_schedule', 'updatebee_theme_cron_schedule', 'updatebee_core_cron_schedule' ), true ) && is_array( $value ) ) {
@@ -1510,7 +1964,7 @@ class PolicyTransferTest extends TestCase {
 			 */
 			private function write_row( string $slug, array $data, string $kind ) {
 				++$this->test->table_write_count;
-				if ( $this->test->fail_table_write_number === $this->test->table_write_count ) {
+				if ( $this->test->fail_table_write_number === $this->test->table_write_count || in_array( $this->test->table_write_count, $this->test->fail_table_write_numbers, true ) ) {
 					return false;
 				}
 

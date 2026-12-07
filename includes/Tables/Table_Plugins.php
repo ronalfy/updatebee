@@ -343,6 +343,9 @@ class Table_Plugins extends Tables {
 		}
 
 		$days = absint( $delay_days );
+		if ( $days > \UpdateBee\Admin\Settings_Transfer::MAX_DAYS ) {
+			$days = \UpdateBee\Admin\Settings_Transfer::MAX_DAYS;
+		}
 
 		if ( is_array( $existing ) ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom table update.

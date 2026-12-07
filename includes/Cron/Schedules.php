@@ -206,7 +206,10 @@ class Schedules {
 	 * @return bool True when the replacement event is scheduled.
 	 */
 	public static function set_cron_events( array $options, string $action ): bool {
-		wp_clear_scheduled_hook( $action );
+		$cleared = wp_clear_scheduled_hook( $action );
+		if ( false === $cleared ) {
+			return false;
+		}
 
 		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
 

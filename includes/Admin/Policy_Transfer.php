@@ -384,7 +384,7 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$rule = self::plugin_rule_from_state( $validated, $options, $delays );
+			$rule = self::exportable_delay( self::plugin_rule_from_state( $validated, $options, $delays ) );
 			if ( self::asset_rule_is_empty( $rule ) ) {
 				continue;
 			}
@@ -431,7 +431,7 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$rule = self::theme_rule_from_state( $validated, $options, $delays );
+			$rule = self::exportable_delay( self::theme_rule_from_state( $validated, $options, $delays ) );
 			if ( self::asset_rule_is_empty( $rule ) ) {
 				continue;
 			}
@@ -947,6 +947,19 @@ class Policy_Transfer {
 
 			$local     = self::plugin_rule_from_state( $file, $current, $plugin_delays );
 			$effective = self::effective_plugin_rule( $file, $local, $rule, $plugins, $current, $plugin_delays, null, null );
+			if ( self::plugin_block_is_unsupported( $file, $rule ) ) {
+				self::push_setting(
+					$settings,
+					'unsupported-block:' . $file,
+					sprintf(
+						/* translators: %s: plugin file. */
+						__( 'Plugin block for %s', 'updatebee' ),
+						$file
+					),
+					__( 'Not stored', 'updatebee' ),
+					__( 'Unsupported', 'updatebee' )
+				);
+			}
 			if ( self::shared_block_was_preserved( $local, $rule, $effective ) ) {
 				$preserved_blocks[ self::plugin_block_id( $file ) ] = true;
 			}
@@ -984,7 +997,8 @@ class Policy_Transfer {
 			);
 		}
 
-		$themes = isset( $document['themes'] ) && is_array( $document['themes'] ) ? $document['themes'] : array();
+		$themes                 = isset( $document['themes'] ) && is_array( $document['themes'] ) ? $document['themes'] : array();
+		$preserved_theme_blocks = array();
 		foreach ( $themes as $stylesheet => $rule ) {
 			if ( ! is_string( $stylesheet ) || ! is_array( $rule ) ) {
 				continue;
@@ -998,8 +1012,43 @@ class Policy_Transfer {
 				continue;
 			}
 
-			$local = self::theme_rule_from_state( $stylesheet, $current, $theme_delays );
-			self::classify_asset( 'theme', $stylesheet, $local, self::merge_rule( $local, $rule ), $additions, $conflicts );
+			$local     = self::theme_rule_from_state( $stylesheet, $current, $theme_delays );
+			$effective = self::effective_theme_rule( $stylesheet, $local, $rule, $themes, $current, $theme_delays, null, null );
+			if ( self::shared_block_was_preserved( $local, $rule, $effective ) ) {
+				$preserved_theme_blocks[ self::theme_block_id( $stylesheet ) ] = true;
+			}
+			self::classify_asset( 'theme', $stylesheet, $local, $effective, $additions, $conflicts );
+		}
+
+		self::append_shared_theme_conflicts( $themes, $current, $theme_delays, $conflicts );
+
+		foreach ( array_keys( $preserved_theme_blocks ) as $block_id ) {
+			if ( ! is_string( $block_id ) || '' === $block_id ) {
+				continue;
+			}
+
+			$staying = array();
+			foreach ( self::installed_theme_stylesheets() as $installed_stylesheet ) {
+				if ( self::theme_block_id( $installed_stylesheet ) === $block_id ) {
+					$staying[] = $installed_stylesheet;
+				}
+			}
+			$note = __( 'Blocked. This theme block stays until the policy covers every theme that shares it.', 'updatebee' );
+			if ( array() !== $staying ) {
+				$note .= ' ' . implode( ', ', $staying );
+			}
+
+			self::push_setting(
+				$settings,
+				'shared-theme-block:' . $block_id,
+				sprintf(
+					/* translators: %s: theme block key. */
+					__( 'Theme block for %s', 'updatebee' ),
+					$block_id
+				),
+				__( 'Blocked', 'updatebee' ),
+				$note
+			);
 		}
 
 		$translations = isset( $document['translations'] ) && is_array( $document['translations'] ) ? $document['translations'] : array();
@@ -1076,7 +1125,7 @@ class Policy_Transfer {
 				continue;
 			}
 
-			if ( str_starts_with( $row['id'], 'shared-block:' ) ) {
+			if ( str_starts_with( $row['id'], 'shared-block:' ) || str_starts_with( $row['id'], 'shared-theme-block:' ) || str_starts_with( $row['id'], 'unsupported-block:' ) ) {
 				continue;
 			}
 
@@ -1092,11 +1141,8 @@ class Policy_Transfer {
 			$current_schedule  = self::schedule_signature( Updates_Cron::get_cron_options( $context ) );
 			$proposed_schedule = self::overlay_schedule( $current_schedule, $schedule );
 			if ( $proposed_schedule === $current_schedule ) {
-				$next = Updates_Cron::get_next_cron_event( $context );
-				if ( false === $next || 0 === $next ) {
-					if ( ! Updates_Cron::set_cron_events( $context ) ) {
-						return self::save_failed();
-					}
+				if ( ! Updates_Cron::saved_event_is_queued( $context ) && ! Updates_Cron::set_cron_events( $context ) ) {
+					return self::save_failed();
 				}
 				continue;
 			}
@@ -1127,7 +1173,11 @@ class Policy_Transfer {
 			$local     = self::plugin_rule_from_state( $file, $fresh, $plugin_delays );
 			$effective = self::effective_plugin_rule( $file, $local, $rule, $plugin_rules, $fresh, $plugin_delays, $choices, $conflict_index );
 			if ( $local === $effective ) {
-				if ( self::merge_rule( $local, $rule ) !== $local ) {
+				if ( self::plugin_block_is_unsupported( $file, $rule ) ) {
+					if ( ! in_array( $file, $skipped, true ) ) {
+						$skipped[] = $file;
+					}
+				} elseif ( self::merge_rule( $local, $rule ) !== $local ) {
 					$kept[] = $file;
 				}
 				continue;
@@ -1189,8 +1239,11 @@ class Policy_Transfer {
 			}
 
 			$local     = self::theme_rule_from_state( $stylesheet, $fresh, $theme_delays );
-			$effective = self::merge_rule( $local, $rule );
+			$effective = self::effective_theme_rule( $stylesheet, $local, $rule, $theme_rules, $fresh, $theme_delays, $choices, $conflict_index );
 			if ( $local === $effective ) {
+				if ( self::merge_rule( $local, $rule ) !== $local && ! in_array( $stylesheet, $kept, true ) ) {
+					$kept[] = $stylesheet;
+				}
 				continue;
 			}
 
@@ -1207,6 +1260,34 @@ class Policy_Transfer {
 
 			self::remember_table_write( $undo, 'theme', $stylesheet, $theme_delays, $effective );
 			$applied[] = $stylesheet;
+		}
+
+		$previous_theme_blocks   = $lists['blocked_themes'];
+		$lists['blocked_themes'] = self::resolved_blocked_theme_ids( $theme_rules, $fresh, $theme_delays, $choices, $conflict_index );
+		foreach ( self::themes_by_block_id() as $block_id => $members ) {
+			$was = in_array( $block_id, $previous_theme_blocks, true );
+			$now = in_array( $block_id, $lists['blocked_themes'], true );
+			if ( $was === $now ) {
+				$stayed_blocked = $was && self::policy_mentions_theme_block( $block_id, $theme_rules, false );
+				$refused_block  = ! $now && self::policy_mentions_theme_block( $block_id, $theme_rules, true );
+				if ( $stayed_blocked || $refused_block ) {
+					foreach ( $members as $member ) {
+						if ( $refused_block && isset( $theme_rules[ $member ] ) ) {
+							continue;
+						}
+						if ( ! in_array( $member, $kept, true ) ) {
+							$kept[] = $member;
+						}
+					}
+				}
+				continue;
+			}
+
+			foreach ( $members as $member ) {
+				if ( ! in_array( $member, $applied, true ) ) {
+					$applied[] = $member;
+				}
+			}
 		}
 
 		$translation_rules = isset( $document['translations'] ) && is_array( $document['translations'] ) ? $document['translations'] : array();
@@ -1322,10 +1403,6 @@ class Policy_Transfer {
 	private static function write_theme_rule( string $stylesheet, array $rule, array &$lists, array $delays ) {
 		$lists['auto_update_themes']         = self::list_with_member( $lists['auto_update_themes'], $stylesheet, ! empty( $rule['auto_update'] ) );
 		$lists['auto_update_themes_patches'] = self::list_with_member( $lists['auto_update_themes_patches'], $stylesheet, ! empty( $rule['patches_only'] ) );
-		$block_id                            = self::theme_block_id( $stylesheet );
-		if ( '' !== $block_id ) {
-			$lists['blocked_themes'] = self::list_with_member( $lists['blocked_themes'], $block_id, ! empty( $rule['blocked'] ) );
-		}
 
 		$delay       = self::rule_delay( $rule );
 		$local_delay = self::snapshot_delay( $delays, $stylesheet );
@@ -1364,6 +1441,7 @@ class Policy_Transfer {
 	 * @return true|\WP_Error True on success.
 	 */
 	private static function store_lists( array $lists, array $current ) {
+		$written = array();
 		foreach ( $lists as $key => $list ) {
 			$existing = isset( $current[ $key ] ) && is_array( $current[ $key ] ) ? array_values( self::string_list( $current[ $key ] ) ) : array();
 			if ( $existing === $list ) {
@@ -1372,8 +1450,13 @@ class Policy_Transfer {
 
 			$saved = Options::update_options( $key, $list );
 			if ( null === $saved ) {
+				foreach ( $written as $previous_key => $previous_list ) {
+					Options::update_options( $previous_key, $previous_list );
+				}
 				return self::save_failed();
 			}
+
+			$written[ $key ] = $existing;
 		}
 
 		return true;
@@ -1470,10 +1553,14 @@ class Policy_Transfer {
 		$proposed_mode = self::extension_mode_label( $proposed, $prefix );
 		if ( $current_mode !== $proposed_mode ) {
 			self::push_setting( $rows, $prefix, $label, $current_mode, $proposed_mode );
-			return;
 		}
 
+		$disclosed = self::mode_disclosed_keys( $current, $prefix ) + self::mode_disclosed_keys( $proposed, $prefix );
 		foreach ( $flags as $key => $flag_label ) {
+			if ( isset( $disclosed[ $key ] ) ) {
+				continue;
+			}
+
 			$left  = self::on_off_value( $current, $key );
 			$right = self::on_off_value( $proposed, $key );
 			if ( $left === $right ) {
@@ -1662,10 +1749,6 @@ class Policy_Transfer {
 			return __( 'Manual only', 'updatebee' );
 		}
 
-		if ( 'translation' !== $singular && 'on' === self::on_off_value( $options, $singular . '_auto_updates_patches_only' ) ) {
-			return __( 'Patches only', 'updatebee' );
-		}
-
 		if ( 'on' === self::on_off_value( $options, $singular . '_auto_updates' ) && 'on' === self::on_off_value( $options, $singular . '_auto_updates_custom' ) ) {
 			if ( 'plugin' === $singular ) {
 				return __( 'Choose per plugin', 'updatebee' );
@@ -1683,6 +1766,39 @@ class Policy_Transfer {
 		}
 
 		return __( 'Off', 'updatebee' );
+	}
+
+	/**
+	 * Option keys already described by the current mode label.
+	 *
+	 * Patches-only is never a mode. Off discloses no flag.
+	 *
+	 * @param array<string, mixed> $options Options.
+	 * @param string               $prefix  plugins, themes, or translations.
+	 * @return array<string, true> Disclosed option keys.
+	 */
+	private static function mode_disclosed_keys( array $options, string $prefix ): array {
+		$singular = 'plugins' === $prefix ? 'plugin' : ( 'themes' === $prefix ? 'theme' : 'translation' );
+		if ( 'on' === self::on_off_value( $options, $singular . '_updates_disabled' ) ) {
+			return array( $singular . '_updates_disabled' => true );
+		}
+
+		if ( 'on' === self::on_off_value( $options, $singular . '_manual_updates_only' ) ) {
+			return array( $singular . '_manual_updates_only' => true );
+		}
+
+		if ( 'on' === self::on_off_value( $options, $singular . '_auto_updates' ) && 'on' === self::on_off_value( $options, $singular . '_auto_updates_custom' ) ) {
+			return array(
+				$singular . '_auto_updates'        => true,
+				$singular . '_auto_updates_custom' => true,
+			);
+		}
+
+		if ( 'on' === self::on_off_value( $options, $singular . '_auto_updates' ) ) {
+			return array( $singular . '_auto_updates' => true );
+		}
+
+		return array();
 	}
 
 	/**
@@ -2031,6 +2147,31 @@ class Policy_Transfer {
 	}
 
 	/**
+	 * Whether a plugin block cannot be stored because its key is empty.
+	 *
+	 * @param string               $file Plugin file.
+	 * @param array<string, mixed> $rule Policy rule.
+	 * @return bool True when the rule asks to block a file with no block key.
+	 */
+	private static function plugin_block_is_unsupported( string $file, array $rule ): bool {
+		return '' === self::plugin_block_id( $file ) && array_key_exists( 'blocked', $rule ) && true === $rule['blocked'];
+	}
+
+	/**
+	 * Keep an exported delay inside the range import accepts.
+	 *
+	 * @param array<string, mixed> $rule Asset rule.
+	 * @return array<string, mixed> Rule with delay_days clamped.
+	 */
+	private static function exportable_delay( array $rule ): array {
+		if ( isset( $rule['delay_days'] ) && is_int( $rule['delay_days'] ) && $rule['delay_days'] > Settings_Transfer::MAX_DAYS ) {
+			$rule['delay_days'] = Settings_Transfer::MAX_DAYS;
+		}
+
+		return $rule;
+	}
+
+	/**
 	 * Block-list id for a theme stylesheet.
 	 *
 	 * @param string $stylesheet Theme stylesheet.
@@ -2197,19 +2338,22 @@ class Policy_Transfer {
 	 */
 	private static function effective_plugin_rule( string $file, array $local, array $supplied, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
 		$merged = self::merge_rule( $local, $supplied );
+		if ( '' === self::plugin_block_id( $file ) ) {
+			$merged['blocked'] = false;
+			return $merged;
+		}
+
 		if ( empty( $merged['blocked'] ) && ! empty( $local['blocked'] ) ) {
 			$block_id = self::plugin_block_id( $file );
-			if ( '' !== $block_id && ! self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+			if ( ! self::shared_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
 				$merged['blocked'] = true;
 			}
 		}
 
 		if ( is_array( $choices ) ) {
-			$block_id = self::plugin_block_id( $file );
-			if ( '' !== $block_id ) {
-				$resolved          = self::resolved_blocked_plugin_ids( $rules, $options, $delays, $choices, $conflicts );
-				$merged['blocked'] = in_array( $block_id, $resolved, true );
-			}
+			$block_id          = self::plugin_block_id( $file );
+			$resolved          = self::resolved_blocked_plugin_ids( $rules, $options, $delays, $choices, $conflicts );
+			$merged['blocked'] = in_array( $block_id, $resolved, true );
 		}
 
 		return $merged;
@@ -2243,9 +2387,15 @@ class Policy_Transfer {
 	 */
 	private static function shared_block_can_clear( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
 		$members = array();
-		foreach ( self::installed_plugin_files() as $file ) {
-			if ( self::plugin_block_id( $file ) === $block_id ) {
-				$members[] = $file;
+		if ( function_exists( 'get_plugins' ) ) {
+			$plugins = get_plugins();
+			if ( is_array( $plugins ) ) {
+				foreach ( $plugins as $file => $data ) {
+					unset( $data );
+					if ( is_string( $file ) && self::plugin_block_id( $file ) === $block_id ) {
+						$members[] = $file;
+					}
+				}
 			}
 		}
 
@@ -2346,6 +2496,7 @@ class Policy_Transfer {
 	 * @return true|\WP_Error True when every row is restored.
 	 */
 	private static function rollback_table_writes( array $undo ) {
+		$failed = false;
 		foreach ( array_reverse( $undo ) as $row ) {
 			if ( ! is_array( $row ) || ! isset( $row['kind'], $row['id'] ) || ! is_string( $row['kind'] ) || ! is_string( $row['id'] ) ) {
 				return self::save_failed();
@@ -2362,8 +2513,12 @@ class Policy_Transfer {
 			}
 
 			if ( is_wp_error( $saved_delay ) || is_wp_error( $saved_allow ) ) {
-				return self::save_failed();
+				$failed = true;
 			}
+		}
+
+		if ( $failed ) {
+			return self::save_failed();
 		}
 
 		return true;
@@ -2763,6 +2918,297 @@ class Policy_Transfer {
 	}
 
 	/**
+	 * Installed themes grouped by stored block key.
+	 *
+	 * @return array<string, array<int, string>> Block id => stylesheets.
+	 */
+	private static function themes_by_block_id(): array {
+		$groups = array();
+		foreach ( self::installed_theme_stylesheets() as $stylesheet ) {
+			$block_id = self::theme_block_id( $stylesheet );
+			if ( '' === $block_id ) {
+				continue;
+			}
+
+			$groups[ $block_id ][] = $stylesheet;
+		}
+
+		return $groups;
+	}
+
+	/**
+	 * Whether a policy sets or clears the blocked flag for a theme key.
+	 *
+	 * @param string               $block_id Theme block key.
+	 * @param array<string, mixed> $rules    Policy theme rules.
+	 * @param bool                 $blocked  True for a block request, false for an unblock request.
+	 * @return bool True when a rule for that key asks for that flag.
+	 */
+	private static function policy_mentions_theme_block( string $block_id, array $rules, bool $blocked ): bool {
+		foreach ( $rules as $stylesheet => $rule ) {
+			if ( ! is_string( $stylesheet ) || ! is_array( $rule ) || self::theme_block_id( $stylesheet ) !== $block_id ) {
+				continue;
+			}
+
+			if ( ! array_key_exists( 'blocked', $rule ) ) {
+				continue;
+			}
+
+			if ( true !== $rule['blocked'] && false !== $rule['blocked'] ) {
+				continue;
+			}
+
+			if ( $rule['blocked'] === $blocked ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Theme rule after a shared block key is taken into account.
+	 *
+	 * @param string                                    $stylesheet Theme stylesheet.
+	 * @param array<string, mixed>                      $local      Destination rule.
+	 * @param array<string, mixed>                      $supplied   Fields present in the policy.
+	 * @param array<string, mixed>                      $rules      Policy theme rules.
+	 * @param array<string, mixed>                      $options    Current options.
+	 * @param array<string, array<string, mixed>>       $delays     Delay rows.
+	 * @param array<string, array<string, string>>|null $choices    Keep or accept choices, or null during preview.
+	 * @param array<string, true>|null                  $conflicts  Preview conflicts, or null during preview.
+	 * @return array<string, mixed> Rule to compare or save.
+	 */
+	private static function effective_theme_rule( string $stylesheet, array $local, array $supplied, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
+		$merged   = self::merge_rule( $local, $supplied );
+		$block_id = self::theme_block_id( $stylesheet );
+		if ( '' === $block_id ) {
+			$merged['blocked'] = false;
+			return $merged;
+		}
+
+		if ( empty( $merged['blocked'] ) && ! empty( $local['blocked'] ) && ! self::theme_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+			$merged['blocked'] = true;
+		}
+
+		if ( is_array( $choices ) ) {
+			$resolved          = self::resolved_blocked_theme_ids( $rules, $options, $delays, $choices, $conflicts );
+			$merged['blocked'] = in_array( $block_id, $resolved, true );
+		}
+
+		return $merged;
+	}
+
+	/**
+	 * Whether every theme that shares a block key is unblocked by this policy.
+	 *
+	 * @param string                                    $block_id  Theme block key.
+	 * @param array<string, mixed>                      $rules     Policy theme rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the shared key can be removed.
+	 */
+	private static function theme_block_can_clear( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		$members = self::themes_by_block_id()[ $block_id ] ?? array();
+		if ( count( $members ) <= 1 ) {
+			return true;
+		}
+
+		foreach ( $members as $stylesheet ) {
+			if ( ! isset( $rules[ $stylesheet ] ) || ! is_array( $rules[ $stylesheet ] ) ) {
+				return false;
+			}
+
+			$local  = self::theme_rule_from_state( $stylesheet, $options, $delays );
+			$merged = self::merge_rule( $local, $rules[ $stylesheet ] );
+			if ( ! empty( $merged['blocked'] ) ) {
+				return false;
+			}
+
+			if ( is_array( $conflicts ) && isset( $conflicts[ 'theme:' . $stylesheet ] ) ) {
+				$choice = is_array( $choices ) ? (string) ( $choices['themes'][ $stylesheet ] ?? '' ) : '';
+				if ( 'accept' !== $choice ) {
+					return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Theme block keys after every sibling choice is applied once.
+	 *
+	 * @param array<string, mixed>                      $rules     Policy theme rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return array<int, string> Block keys that should stay stored.
+	 */
+	private static function resolved_blocked_theme_ids( array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): array {
+		$current = array();
+		foreach ( self::string_list( $options['blocked_themes'] ?? array() ) as $block_id ) {
+			$current[ $block_id ] = true;
+		}
+
+		foreach ( self::themes_by_block_id() as $block_id => $members ) {
+			unset( $members );
+			if ( self::policy_mentions_theme_block( $block_id, $rules, true ) ) {
+				if ( self::theme_block_accepted( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+					$current[ $block_id ] = true;
+				}
+				continue;
+			}
+
+			if ( self::policy_mentions_theme_block( $block_id, $rules, false ) && self::theme_clear_accepted( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+				unset( $current[ $block_id ] );
+			}
+		}
+
+		$ids = array_keys( $current );
+		sort( $ids );
+
+		return $ids;
+	}
+
+	/**
+	 * Whether every theme that shares a key accepts turning that block on.
+	 *
+	 * @param string                                    $block_id  Theme block key.
+	 * @param array<string, mixed>                      $rules     Policy theme rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the key may be stored.
+	 */
+	private static function theme_block_accepted( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		$members = self::themes_by_block_id()[ $block_id ] ?? array();
+		if ( array() === $members ) {
+			return false;
+		}
+
+		$requested = false;
+		foreach ( $members as $stylesheet ) {
+			$local       = self::theme_rule_from_state( $stylesheet, $options, $delays );
+			$in_policy   = isset( $rules[ $stylesheet ] ) && is_array( $rules[ $stylesheet ] );
+			$choice      = is_array( $choices ) ? (string) ( $choices['themes'][ $stylesheet ] ?? '' ) : '';
+			$is_conflict = is_array( $conflicts ) && isset( $conflicts[ 'theme:' . $stylesheet ] );
+			$accepted    = ! $is_conflict || 'accept' === $choice;
+
+			if ( $in_policy && ! empty( $rules[ $stylesheet ]['blocked'] ) ) {
+				$requested = true;
+				if ( ! $accepted ) {
+					return false;
+				}
+				continue;
+			}
+
+			if ( ! $in_policy ) {
+				if ( 'accept' !== $choice ) {
+					return false;
+				}
+				continue;
+			}
+
+			if ( array_key_exists( 'blocked', $rules[ $stylesheet ] ) && false === $rules[ $stylesheet ]['blocked'] && $accepted ) {
+				return false;
+			}
+
+			if ( empty( $local['blocked'] ) ) {
+				return false;
+			}
+		}
+
+		return $requested;
+	}
+
+	/**
+	 * Whether an accepted policy unblocks every theme that shares a key.
+	 *
+	 * @param string                                    $block_id  Theme block key.
+	 * @param array<string, mixed>                      $rules     Policy theme rules.
+	 * @param array<string, mixed>                      $options   Current options.
+	 * @param array<string, array<string, mixed>>       $delays    Delay rows.
+	 * @param array<string, array<string, string>>|null $choices   Keep or accept choices.
+	 * @param array<string, true>|null                  $conflicts Preview conflicts.
+	 * @return bool True when the key may be removed.
+	 */
+	private static function theme_clear_accepted( string $block_id, array $rules, array $options, array $delays, ?array $choices, ?array $conflicts ): bool {
+		if ( ! self::theme_block_can_clear( $block_id, $rules, $options, $delays, $choices, $conflicts ) ) {
+			return false;
+		}
+
+		$members = self::themes_by_block_id()[ $block_id ] ?? array();
+		foreach ( $members as $stylesheet ) {
+			if ( ! isset( $rules[ $stylesheet ] ) || ! is_array( $rules[ $stylesheet ] ) ) {
+				return false;
+			}
+
+			$is_conflict = is_array( $conflicts ) && isset( $conflicts[ 'theme:' . $stylesheet ] );
+			$choice      = is_array( $choices ) ? (string) ( $choices['themes'][ $stylesheet ] ?? '' ) : '';
+			if ( $is_conflict && 'accept' !== $choice ) {
+				return false;
+			}
+
+			$local  = self::theme_rule_from_state( $stylesheet, $options, $delays );
+			$merged = self::merge_rule( $local, $rules[ $stylesheet ] );
+			if ( ! empty( $merged['blocked'] ) ) {
+				return false;
+			}
+		}
+
+		return array() !== $members;
+	}
+
+	/**
+	 * Show a conflict for each installed theme a new shared block would also block.
+	 *
+	 * @param array<string, mixed>                $rules     Policy theme rules.
+	 * @param array<string, mixed>                $options   Current options.
+	 * @param array<string, array<string, mixed>> $delays    Delay rows.
+	 * @param array<int, array<string, string>>   $conflicts Conflict rows.
+	 */
+	private static function append_shared_theme_conflicts( array $rules, array $options, array $delays, array &$conflicts ): void {
+		$seen = array();
+		foreach ( $conflicts as $row ) {
+			if ( is_array( $row ) && isset( $row['kind'], $row['id'] ) && 'theme' === $row['kind'] && is_string( $row['id'] ) ) {
+				$seen[ $row['id'] ] = true;
+			}
+		}
+
+		foreach ( self::themes_by_block_id() as $block_id => $members ) {
+			if ( count( $members ) < 2 || ! self::policy_mentions_theme_block( $block_id, $rules, true ) ) {
+				continue;
+			}
+
+			foreach ( $members as $stylesheet ) {
+				if ( isset( $rules[ $stylesheet ] ) || isset( $seen[ $stylesheet ] ) ) {
+					continue;
+				}
+
+				$local = self::theme_rule_from_state( $stylesheet, $options, $delays );
+				if ( ! empty( $local['blocked'] ) ) {
+					continue;
+				}
+
+				$proposed            = $local;
+				$proposed['blocked'] = true;
+				$conflicts[]         = array(
+					'kind'     => 'theme',
+					'id'       => $stylesheet,
+					'current'  => self::asset_rule_label( $local ),
+					'proposed' => self::asset_rule_label( $proposed ),
+				);
+				$seen[ $stylesheet ] = true;
+			}
+		}
+	}
+
+	/**
 	 * Whether a frequency change flips the meaning of days_list.
 	 *
 	 * @param string $previous Schedule slug before the overlay.
@@ -2791,8 +3237,8 @@ class Policy_Transfer {
 	/**
 	 * Eligible weekdays stored in the other schedule's days_list shape.
 	 *
-	 * @param string          $previous Schedule slug the current list belongs to.
-	 * @param string          $next     Schedule slug the list must fit.
+	 * @param string            $previous Schedule slug the current list belongs to.
+	 * @param string            $next     Schedule slug the list must fit.
 	 * @param array<int, mixed> $days   Current days_list.
 	 * @return array<int, int> Days numbered 1 (Sunday) through 7 (Saturday).
 	 */

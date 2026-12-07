@@ -364,6 +364,46 @@ class CronScheduleTest extends TestCase {
 	}
 
 	/**
+	 * A failed clear does not add a replacement, and an empty hook can still be repaired.
+	 */
+	public function test_set_cron_events_stops_when_the_clear_fails(): void {
+		$options = array(
+			'schedule'   => 'weekly',
+			'day'        => 'tuesday',
+			'week'       => '1',
+			'start_time' => '02:00',
+			'day_num'    => '1',
+			'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+		);
+		$events  = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => array(),
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 1,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->assertFalse( Schedules::set_cron_events( $options, 'wp_update_plugins' ) );
+		$this->assertSame( 'twicedaily', $events[2000000000]['wp_update_plugins']['event']['schedule'] );
+
+		$events               = array();
+		$state['events']      = &$events;
+		$state['clear_fails'] = 0;
+		$this->assertTrue( Schedules::set_cron_events( $options, 'wp_update_plugins' ) );
+		$this->assertSame( 'updatebee-weekly', $events[ array_key_first( $events ) ]['wp_update_plugins']['event']['schedule'] );
+	}
+
+	/**
 	 * Stub the site option and cron queue used by save_cron_options().
 	 *
 	 * @param array<string, mixed> $state Mutable option and queue state.
@@ -410,17 +450,19 @@ class CronScheduleTest extends TestCase {
 			static function ( $hook ) use ( &$state ) {
 				if ( ! empty( $state['clear_fails'] ) ) {
 					--$state['clear_fails'];
-					return 0;
+					return false;
 				}
+				$cleared = 0;
 				foreach ( $state['events'] as $timestamp => $hooks ) {
 					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
 						unset( $state['events'][ $timestamp ][ $hook ] );
 						if ( array() === $state['events'][ $timestamp ] ) {
 							unset( $state['events'][ $timestamp ] );
 						}
+						++$cleared;
 					}
 				}
-				return 1;
+				return $cleared;
 			}
 		);
 		MonkeyFunctions\when( 'wp_schedule_event' )->alias(

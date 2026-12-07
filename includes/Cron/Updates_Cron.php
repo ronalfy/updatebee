@@ -382,6 +382,20 @@ class Updates_Cron {
 	}
 
 	/**
+	 * Whether the saved schedule already has its one queued event.
+	 *
+	 * @param string $context plugins|themes|core.
+	 * @return bool True when the hook has one updatebee event for that schedule.
+	 */
+	public static function saved_event_is_queued( string $context ): bool {
+		if ( ! in_array( $context, self::get_contexts(), true ) ) {
+			return false;
+		}
+
+		return self::hook_has_single_event( self::get_cron_hook( $context ), self::get_cron_options( $context ) );
+	}
+
+	/**
 	 * Next timestamp for a cron hook name.
 	 *
 	 * @param string $hook Cron hook.
