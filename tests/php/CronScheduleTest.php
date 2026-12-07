@@ -348,19 +348,78 @@ class CronScheduleTest extends TestCase {
 			)
 		);
 		$this->assertInstanceOf( \WP_Error::class, $failed_clear );
-		$this->assertSame( 'twelve-hours', $options['updatebee_plugin_cron_schedule']['schedule'] );
-		$queued = array();
-		foreach ( $events as $hooks ) {
-			if ( ! is_array( $hooks ) || ! isset( $hooks['wp_update_plugins'] ) || ! is_array( $hooks['wp_update_plugins'] ) ) {
-				continue;
-			}
-			foreach ( $hooks['wp_update_plugins'] as $event ) {
-				if ( is_array( $event ) && isset( $event['schedule'] ) ) {
-					$queued[] = $event['schedule'];
-				}
-			}
-		}
-		$this->assertSame( array( 'updatebee-twelve-hours' ), $queued );
+		$this->assertSame( 'updatebee_cron_schedule_failed', $failed_clear->get_error_code() );
+		$this->assertSame(
+			array(
+				'schedule'   => 'twelve-hours',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '00:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			),
+			$options['updatebee_plugin_cron_schedule']
+		);
+		$this->assertSame(
+			array(
+				2000000000 => array(
+					'wp_update_plugins' => array(
+						'event' => array(
+							'schedule' => 'updatebee-twelve-hours',
+							'args'     => array(),
+						),
+					),
+				),
+			),
+			$events
+		);
+	}
+
+	/**
+	 * A replacement that cannot be queued, and cannot be put back, asks for repair.
+	 */
+	public function test_incomplete_cron_restore_asks_for_repair(): void {
+		$options = array(
+			'updatebee_plugin_cron_schedule' => array(
+				'schedule'   => 'twelve-hours',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '00:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			),
+		);
+		$events  = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'updatebee-twelve-hours',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => true,
+		);
+		$this->stub_cron_storage( $state );
+		$failed = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'weekly',
+				'day'        => 'tuesday',
+				'week'       => '1',
+				'start_time' => '02:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			)
+		);
+		$this->assertInstanceOf( \WP_Error::class, $failed );
+		$this->assertSame( 'updatebee_cron_schedule_needs_repair', $failed->get_error_code() );
 	}
 
 	/**

@@ -2,7 +2,7 @@
  * Preview and apply an update policy without writing until the user confirms.
  */
 import { Button, Modal } from '@wordpress/components';
-import { useEffect, useState } from '@wordpress/element';
+import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 
 export type PolicySettingRow = {
@@ -106,13 +106,16 @@ const choicesFromPreview = ( preview: PolicyPreview ): PolicyChoices => {
  */
 const ToolsPolicyPreviewModal = ( props: ToolsPolicyPreviewModalProps ) => {
 	const { isOpen, isApplying, preview, summary, onClose, onApply } = props;
-	const [ choices, setChoices ] = useState< PolicyChoices >( emptyChoices() );
-
-	useEffect( () => {
-		if ( preview ) {
-			setChoices( choicesFromPreview( preview ) );
-		}
-	}, [ preview ] );
+	const [ choices, setChoices ] = useState< PolicyChoices >( () =>
+		preview ? choicesFromPreview( preview ) : emptyChoices()
+	);
+	const [ choiceRevision, setChoiceRevision ] = useState(
+		preview?.revision ?? ''
+	);
+	if ( ( preview?.revision ?? '' ) !== choiceRevision ) {
+		setChoiceRevision( preview?.revision ?? '' );
+		setChoices( preview ? choicesFromPreview( preview ) : emptyChoices() );
+	}
 
 	if ( ! isOpen ) {
 		return null;
@@ -132,7 +135,7 @@ const ToolsPolicyPreviewModal = ( props: ToolsPolicyPreviewModalProps ) => {
 	};
 
 	const handleApply = () => {
-		if ( isApplying ) {
+		if ( isApplying || ! preview || preview.revision !== choiceRevision ) {
 			return;
 		}
 

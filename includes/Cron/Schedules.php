@@ -18,6 +18,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Schedules {
 
 	/**
+	 * Timestamp last passed to WordPress by schedule_event().
+	 *
+	 * @var int|null
+	 */
+	private static $last_scheduled_timestamp = null;
+
+	/**
 	 * Register custom cron intervals.
 	 */
 	public function run(): void {
@@ -192,10 +199,20 @@ class Schedules {
 	 * @return bool True when WordPress accepted the event.
 	 */
 	public static function schedule_event( int $timestamp, string $schedule, string $action ): bool {
-		$schedule_name = 'updatebee-' . $schedule;
-		$scheduled     = wp_schedule_event( $timestamp, $schedule_name, $action );
+		self::$last_scheduled_timestamp = $timestamp;
+		$schedule_name                  = 'updatebee-' . $schedule;
+		$scheduled                      = wp_schedule_event( $timestamp, $schedule_name, $action );
 
 		return true === $scheduled;
+	}
+
+	/**
+	 * Timestamp captured for the latest schedule_event() call.
+	 *
+	 * @return int|null Unix timestamp, or null when no event was requested.
+	 */
+	public static function last_scheduled_timestamp(): ?int {
+		return self::$last_scheduled_timestamp;
 	}
 
 	/**
@@ -206,35 +223,49 @@ class Schedules {
 	 * @return bool True when the replacement event is scheduled.
 	 */
 	public static function set_cron_events( array $options, string $action ): bool {
-		$cleared = wp_clear_scheduled_hook( $action );
+		self::$last_scheduled_timestamp = null;
+		$cleared                        = wp_clear_scheduled_hook( $action );
 		if ( false === $cleared ) {
 			return false;
 		}
 
-		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$schedule  = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$scheduled = false;
 
 		switch ( $schedule ) {
 			case 'hourly':
-				return self::set_hourly_cron( 1, $options, $action );
+				$scheduled = self::set_hourly_cron( 1, $options, $action );
+				break;
 			case 'two-hours':
-				return self::set_hourly_cron( 2, $options, $action );
+				$scheduled = self::set_hourly_cron( 2, $options, $action );
+				break;
 			case 'three-hours':
-				return self::set_hourly_cron( 3, $options, $action );
+				$scheduled = self::set_hourly_cron( 3, $options, $action );
+				break;
 			case 'six-hours':
-				return self::set_hourly_cron( 6, $options, $action );
+				$scheduled = self::set_hourly_cron( 6, $options, $action );
+				break;
 			case 'twelve-hours':
-				return self::set_hourly_cron( 12, $options, $action );
+				$scheduled = self::set_hourly_cron( 12, $options, $action );
+				break;
 			case 'daily':
-				return self::set_daily_cron( $options, $action );
+				$scheduled = self::set_daily_cron( $options, $action );
+				break;
 			case 'weekly':
-				return self::set_weekly_cron( $options, $action );
+				$scheduled = self::set_weekly_cron( $options, $action );
+				break;
 			case 'two-weeks':
-				return self::set_biweekly_cron( $options, $action );
+				$scheduled = self::set_biweekly_cron( $options, $action );
+				break;
 			case 'monthly':
-				return self::set_monthly_cron( $options, $action );
+				$scheduled = self::set_monthly_cron( $options, $action );
+				break;
 			default:
-				return false;
+				$scheduled = false;
+				break;
 		}
+
+		return $scheduled;
 	}
 
 	/**

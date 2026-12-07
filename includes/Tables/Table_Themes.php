@@ -286,6 +286,39 @@ class Table_Themes extends Tables {
 	 * @return array{delay_days: int|null}|\WP_Error Saved delay settings, or WP_Error on failure.
 	 */
 	public static function save_delay_settings( string $stylesheet, ?int $delay_days ) {
+		if ( null !== $delay_days ) {
+			$delay_days = absint( $delay_days );
+			if ( $delay_days > \UpdateBee\Admin\Settings_Transfer::MAX_DAYS ) {
+				$delay_days = \UpdateBee\Admin\Settings_Transfer::MAX_DAYS;
+			}
+		}
+
+		return self::write_delay_days( $stylesheet, $delay_days );
+	}
+
+	/**
+	 * Restore a snapshotted delay, including a legacy value above the save cap.
+	 *
+	 * @param string   $stylesheet Theme stylesheet slug.
+	 * @param int|null $delay_days Stored days, or null to inherit the global delay.
+	 * @return array{delay_days: int|null}|\WP_Error Restored delay, or WP_Error on failure.
+	 */
+	public static function restore_delay_settings( string $stylesheet, ?int $delay_days ) {
+		if ( null !== $delay_days ) {
+			$delay_days = absint( $delay_days );
+		}
+
+		return self::write_delay_days( $stylesheet, $delay_days );
+	}
+
+	/**
+	 * Write a delay without applying the save cap.
+	 *
+	 * @param string   $stylesheet Theme stylesheet slug.
+	 * @param int|null $delay_days Days to store, or null to inherit the global delay.
+	 * @return array{delay_days: int|null}|\WP_Error Saved delay settings, or WP_Error on failure.
+	 */
+	private static function write_delay_days( string $stylesheet, ?int $delay_days ) {
 		global $wpdb;
 
 		if ( ! is_object( $wpdb ) ) {
@@ -342,10 +375,7 @@ class Table_Themes extends Tables {
 			);
 		}
 
-		$days = absint( $delay_days );
-		if ( $days > \UpdateBee\Admin\Settings_Transfer::MAX_DAYS ) {
-			$days = \UpdateBee\Admin\Settings_Transfer::MAX_DAYS;
-		}
+		$days = $delay_days;
 
 		if ( is_array( $existing ) ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom table update.
