@@ -32,6 +32,7 @@ import {
 import ChangelogModal from '../../components/ChangelogModal';
 import DelayUpdatesModal from '../../components/DelayUpdatesModal';
 import FloatingNotice from '../../components/FloatingNotice';
+import { removeHaltBanner } from '../../../halt-banner';
 import { isBatchId } from '../../../utils/batch-param';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
@@ -713,7 +714,11 @@ const UpcomingUpdates = () => {
 			setSkippedCount( normalizeDays( payload?.skipped ) );
 			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
-			setHalt( normalizeHalt( payload?.halt ) );
+			const nextHalt = normalizeHalt( payload?.halt );
+			setHalt( nextHalt );
+			if ( payload && 'halt' in payload && ! nextHalt.active ) {
+				removeHaltBanner();
+			}
 		},
 		[]
 	);
@@ -822,6 +827,7 @@ const UpcomingUpdates = () => {
 		const schedule = () => {
 			const remaining = expiresAt * 1000 - Date.now();
 			if ( remaining <= 0 ) {
+				removeHaltBanner();
 				void loadItems();
 				return;
 			}

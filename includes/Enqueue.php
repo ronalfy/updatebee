@@ -58,14 +58,28 @@ class Enqueue {
 			}
 		}
 
+		$version      = isset( $asset['version'] ) && is_string( $asset['version'] ) ? $asset['version'] : Functions::get_plugin_version();
+		$dependencies = isset( $asset['dependencies'] ) && is_array( $asset['dependencies'] ) ? $asset['dependencies'] : array();
+
 		$style_path = Functions::get_plugin_dir( '/build/common.css' );
 		if ( file_exists( $style_path ) ) {
 			wp_enqueue_style(
 				'updatebee-admin',
 				Functions::get_plugin_url( '/build/common.css' ),
 				array(),
-				is_string( $asset['version'] ) ? $asset['version'] : Functions::get_plugin_version(),
+				$version,
 				'all'
+			);
+		}
+
+		$script_path = Functions::get_plugin_dir( '/build/common.js' );
+		if ( file_exists( $script_path ) ) {
+			wp_enqueue_script(
+				'updatebee-common',
+				Functions::get_plugin_url( '/build/common.js' ),
+				$dependencies,
+				$version,
+				true
 			);
 		}
 	}

@@ -319,13 +319,14 @@ class Halt {
 	 * Warning above the UpdateBee screen content while the halt is active.
 	 */
 	public static function render_settings_banner(): void {
-		if ( ! self::should_show_warning() ) {
+		$expires = self::expires_at();
+		if ( null === $expires || ! Functions::can_access_options() ) {
 			return;
 		}
 
 		$action = admin_url( 'admin-post.php' );
 		?>
-		<div class="updatebee-updates-halt-banner-row">
+		<div class="updatebee-updates-halt-banner-row" data-expires-at="<?php echo esc_attr( (string) $expires ); ?>">
 			<div class="updatebee-updates-halt-banner" role="status">
 				<p><?php echo esc_html( self::blocked_message() ); ?></p>
 				<form method="post" action="<?php echo esc_url( $action ); ?>">

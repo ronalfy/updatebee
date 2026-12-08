@@ -343,7 +343,8 @@ class HaltTest extends TestCase {
 	 * The WordPress notice stays on the Updates screen. UpdateBee screens use the header banner.
 	 */
 	public function test_admin_notice_shows_on_updates_and_plugin_settings_only(): void {
-		$this->assertTrue( Halt::start( time() + HOUR_IN_SECONDS ) );
+		$expires = time() + HOUR_IN_SECONDS;
+		$this->assertTrue( Halt::start( $expires ) );
 		MonkeyFunctions\when( 'admin_url' )->justReturn( 'https://example.test/wp-admin/admin-post.php' );
 		MonkeyFunctions\when( 'esc_html' )->returnArg( 1 );
 		MonkeyFunctions\when( 'esc_url' )->returnArg( 1 );
@@ -381,6 +382,7 @@ class HaltTest extends TestCase {
 		$this->assertSame( '', $this->capture_admin_notice() );
 		$banner = $this->capture_settings_banner();
 		$this->assertStringContainsString( 'updatebee-updates-halt-banner', $banner );
+		$this->assertStringContainsString( 'data-expires-at="' . $expires . '"', $banner );
 		$this->assertStringNotContainsString( 'notice notice-warning', $banner );
 		$this->assertStringContainsString( 'Turn updates back on', $banner );
 
