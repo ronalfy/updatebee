@@ -98,6 +98,89 @@ body {
 		}
 	}
 
+	.updatebee-updates-halt-banner-row {
+		display: flex;
+		gap: 2rem;
+		margin-top: -1rem;
+		margin-bottom: 1rem;
+
+		&::before {
+			content: "";
+			flex: 0 0 10.375rem;
+			width: 10.375rem;
+		}
+	}
+
+	.updatebee-updates-halt-banner {
+		display: flex;
+		flex: 1 1 auto;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.75rem 1rem;
+		min-width: 0;
+		margin: 0;
+		padding: 0.75rem 1rem;
+		border-radius: 4px;
+		background-color: #fcf9e8;
+		color: #1d2327;
+
+		p {
+			flex: 1 1 16rem;
+			margin: 0;
+			line-height: 1.5;
+		}
+
+		form {
+			margin: 0;
+		}
+
+		&__action {
+			appearance: none;
+			display: inline-flex;
+			align-items: center;
+			margin: 0;
+			padding: 0.35rem 0.75rem;
+			border: 1px solid transparent;
+			border-radius: 4px;
+			background-color: var(--wpds-color-background-interactive-neutral-strong-active, #1e1e1e);
+			color: var(--wpds-color-background-interactive-neutral, #fff);
+			font-family: inherit;
+			font-size: 13px;
+			font-weight: 500;
+			line-height: 1.4;
+			white-space: nowrap;
+			cursor: pointer;
+
+			&:hover,
+			&:focus {
+				background-color: var(--wpds-color-background-interactive-neutral-strong, #2c3338);
+				color: var(--wpds-color-background-interactive-neutral, #fff);
+			}
+
+			&:focus {
+				outline: 2px solid var(--wpds-color-background-interactive-neutral-strong-active, #1e1e1e);
+				outline-offset: 2px;
+			}
+		}
+	}
+
+	@media screen and (max-width: 782px) {
+
+		.updatebee-updates-halt-banner-row::before {
+			flex-basis: 6.5rem;
+			width: 6.5rem;
+		}
+	}
+
+	@media screen and (max-width: 480px) {
+
+		.updatebee-updates-halt-banner-row::before {
+			flex-basis: 3.75rem;
+			width: 3.75rem;
+		}
+	}
+
 	.updatebee-wrap {
 		max-width: 69.5rem;
 		margin: 0 auto;
@@ -333,10 +416,8 @@ body {
 }
 
 /* Pin the footer slot when it hosts the bulk or DataViews bar. */
-#updatebee-admin-container-slot:has(
-	.updatebee-bulk-actions-container,
-	.dataviews-footer
-) {
+#updatebee-admin-container-slot:has(.updatebee-bulk-actions-container,
+	.dataviews-footer) {
 	bottom: 0;
 	left: 160px;
 	position: fixed;

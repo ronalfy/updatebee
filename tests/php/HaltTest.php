@@ -340,7 +340,7 @@ class HaltTest extends TestCase {
 	}
 
 	/**
-	 * The halt warning is limited to WordPress Updates and UpdateBee screens.
+	 * The WordPress notice stays on the Updates screen. UpdateBee screens use the header banner.
 	 */
 	public function test_admin_notice_shows_on_updates_and_plugin_settings_only(): void {
 		$this->assertTrue( Halt::start( time() + HOUR_IN_SECONDS ) );
@@ -372,14 +372,23 @@ class HaltTest extends TestCase {
 		$this->assertSame( '', $this->capture_admin_notice() );
 
 		$GLOBALS['pagenow'] = 'update-core.php';
-		$this->assertStringContainsString( 'updatebee-updates-halt-notice', $this->capture_admin_notice() );
+		$core_notice        = $this->capture_admin_notice();
+		$this->assertStringContainsString( 'updatebee-updates-halt-notice', $core_notice );
+		$this->assertStringContainsString( 'Turn updates back on', $core_notice );
 
 		$GLOBALS['pagenow'] = 'tools.php';
 		$_GET['page']       = 'updatebee';
-		$this->assertStringContainsString( 'updatebee-updates-halt-notice', $this->capture_admin_notice() );
+		$this->assertSame( '', $this->capture_admin_notice() );
+		$banner = $this->capture_settings_banner();
+		$this->assertStringContainsString( 'updatebee-updates-halt-banner', $banner );
+		$this->assertStringNotContainsString( 'notice notice-warning', $banner );
+		$this->assertStringContainsString( 'Turn updates back on', $banner );
 
 		$_GET['page'] = 'other-plugin';
 		$this->assertSame( '', $this->capture_admin_notice() );
+
+		Halt::clear();
+		$this->assertSame( '', $this->capture_settings_banner() );
 
 		if ( null === $previous_page ) {
 			unset( $GLOBALS['pagenow'] );
@@ -403,6 +412,18 @@ class HaltTest extends TestCase {
 	private function capture_admin_notice(): string {
 		ob_start();
 		Halt::render_admin_notice();
+
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * Render the halt banner used on UpdateBee screens.
+	 *
+	 * @return string Banner markup.
+	 */
+	private function capture_settings_banner(): string {
+		ob_start();
+		Halt::render_settings_banner();
 
 		return (string) ob_get_clean();
 	}

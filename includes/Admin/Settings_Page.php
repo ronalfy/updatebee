@@ -16,6 +16,7 @@ use UpdateBee\Branding;
 use UpdateBee\Functions;
 use UpdateBee\Options;
 use UpdateBee\Updates\Automatic_Updater_Override;
+use UpdateBee\Updates\Halt;
 
 /**
  * Class Settings_Page.
@@ -71,6 +72,7 @@ class Settings_Page {
 		</div>
 		<div class="updatebee-wrap updatebee-settings-tabs">
 			<?php
+			Halt::render_settings_banner();
 			self::get_settings_tabs();
 			?>
 		</div>

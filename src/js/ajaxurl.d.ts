@@ -23,7 +23,6 @@ interface UpdateBeeUpcoming {
 	schedulesUrl: string;
 	logsUrl: string;
 	showSchedules: boolean;
-	clearUpdatesHaltNonce: string;
 }
 
 declare const updatebeeUpcoming: UpdateBeeUpcoming;
