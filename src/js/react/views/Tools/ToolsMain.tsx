@@ -7,6 +7,7 @@ import { Button, Card, useEnableWpCompatOverlaySlot } from '@wordpress/ui';
 import axios from 'axios';
 import type { ChangeEvent } from 'react';
 import ForceUpdatesModal from '../../components/ForceUpdatesModal';
+import { removeHaltBanner } from '../../../halt-banner';
 import sendCommand, {
 	getWpAjaxErrorMessage,
 	type SendCommandData,
@@ -354,6 +355,9 @@ const ToolsMain = () => {
 					? next.expires_label
 					: '',
 		} );
+		if ( ! next.active ) {
+			removeHaltBanner();
+		}
 	}, [] );
 
 	/**

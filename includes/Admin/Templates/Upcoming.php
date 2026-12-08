@@ -14,7 +14,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Admin\Feature_Visibility;
 use UpdateBee\Functions;
-use UpdateBee\Updates\Halt;
 
 /**
  * Output the upcoming tab and content.
@@ -112,7 +111,6 @@ class Upcoming {
 				'schedulesUrl'          => esc_url_raw( Functions::get_settings_url( 'cron' ) ),
 				'logsUrl'               => esc_url_raw( Functions::get_settings_url( 'logs' ) ),
 				'showSchedules'         => ! Feature_Visibility::is_hidden( 'scheduling' ),
-				'clearUpdatesHaltNonce' => wp_create_nonce( Halt::CLEAR_NONCE ),
 			)
 		);
 

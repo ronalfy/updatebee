@@ -32,6 +32,7 @@ import {
 import ChangelogModal from '../../components/ChangelogModal';
 import DelayUpdatesModal from '../../components/DelayUpdatesModal';
 import FloatingNotice from '../../components/FloatingNotice';
+import { removeHaltBanner } from '../../../halt-banner';
 import { isBatchId } from '../../../utils/batch-param';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
@@ -618,7 +619,6 @@ const UpcomingUpdates = () => {
 		expires_at: 0,
 		expires_label: '',
 	} );
-	const [ isClearingHalt, setIsClearingHalt ] = useState( false );
 	const saveVersionRef = useRef( 0 );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
@@ -714,7 +714,11 @@ const UpcomingUpdates = () => {
 			setSkippedCount( normalizeDays( payload?.skipped ) );
 			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
-			setHalt( normalizeHalt( payload?.halt ) );
+			const nextHalt = normalizeHalt( payload?.halt );
+			setHalt( nextHalt );
+			if ( payload && 'halt' in payload && ! nextHalt.active ) {
+				removeHaltBanner();
+			}
 		},
 		[]
 	);
@@ -749,43 +753,6 @@ const UpcomingUpdates = () => {
 			} );
 	}, [ applyPayload ] );
 
-	const clearHalt = useCallback( () => {
-		if ( isBusy || isSavingDelay || isClearingHalt ) {
-			return;
-		}
-
-		setIsClearingHalt( true );
-		setNotice( null );
-
-		sendCommand< UpcomingPayload >( 'updatebee_clear_updates_halt', {
-			nonce: updatebeeUpcoming.clearUpdatesHaltNonce,
-		} )
-			.then( ( response ) => {
-				const payload = response.data.data;
-				saveVersionRef.current += 1;
-				setHalt( normalizeHalt( payload?.halt ) );
-				showNotice(
-					payload?.message ||
-						__( 'Updates are back on.', 'updatebee' ),
-					'success'
-				);
-				return loadItems();
-			} )
-			.catch( ( error: Error ) => {
-				showNotice(
-					error.message ||
-						__(
-							'Updates could not be turned back on.',
-							'updatebee'
-						),
-					'error'
-				);
-			} )
-			.finally( () => {
-				setIsClearingHalt( false );
-			} );
-	}, [ isBusy, isClearingHalt, isSavingDelay, loadItems, showNotice ] );
-
 	const openDelayModal = useCallback( () => {
 		setDelayError( '' );
 		setIsDelayModalOpen( true );
@@ -802,7 +769,7 @@ const UpcomingUpdates = () => {
 
 	const onSaveDelay = useCallback(
 		( days: number ) => {
-			if ( isBusy || isSavingDelay || isClearingHalt ) {
+			if ( isBusy || isSavingDelay ) {
 				return;
 			}
 
@@ -843,7 +810,7 @@ const UpcomingUpdates = () => {
 					setIsSavingDelay( false );
 				} );
 		},
-		[ applyPayload, isBusy, isClearingHalt, isSavingDelay, showNotice ]
+		[ applyPayload, isBusy, isSavingDelay, showNotice ]
 	);
 
 	useEffect( () => {
@@ -860,6 +827,7 @@ const UpcomingUpdates = () => {
 		const schedule = () => {
 			const remaining = expiresAt * 1000 - Date.now();
 			if ( remaining <= 0 ) {
+				removeHaltBanner();
 				void loadItems();
 				return;
 			}
@@ -1428,38 +1396,6 @@ const UpcomingUpdates = () => {
 					) }
 				</section>
 			</div>
-			{ halt.active && (
-				<div className="updatebee-upcoming-halt">
-					<Notice status="warning" isDismissible={ false }>
-						<span className="updatebee-upcoming-delay-copy">
-							{ halt.expires_label
-								? sprintf(
-										/* translators: %s: date and time updates resume. */
-										__(
-											'Updates are halted until %s.',
-											'updatebee'
-										),
-										halt.expires_label
-									)
-								: __( 'Updates are halted.', 'updatebee' ) }
-						</span>
-						<Button
-							variant="outline"
-							loading={ isClearingHalt }
-							loadingAnnouncement={ __(
-								'Turning updates back on…',
-								'updatebee'
-							) }
-							disabled={
-								isBusy || isSavingDelay || isClearingHalt
-							}
-							onClick={ clearHalt }
-						>
-							{ __( 'Turn updates back on', 'updatebee' ) }
-						</Button>
-					</Notice>
-				</div>
-			) }
 			{ 0 < delayUpdates && (
 				<div className="updatebee-upcoming-delay">
 					<Notice status="warning" isDismissible={ false }>
@@ -1468,9 +1404,7 @@ const UpcomingUpdates = () => {
 						</span>
 						<Button
 							variant="outline"
-							disabled={
-								isBusy || isSavingDelay || isClearingHalt
-							}
+							disabled={ isBusy || isSavingDelay }
 							onClick={ openDelayModal }
 						>
 							{ __( 'Change delay', 'updatebee' ) }

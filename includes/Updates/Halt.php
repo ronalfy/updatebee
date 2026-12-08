@@ -291,10 +291,10 @@ class Halt {
 	}
 
 	/**
-	 * Warning on the WordPress Updates screen and UpdateBee screens while the halt is active.
+	 * Warning on the WordPress Updates screen while the halt is active.
 	 */
 	public static function render_admin_notice(): void {
-		if ( ! self::is_active() || ! Functions::can_access_options() || ! self::notice_is_on_screen() ) {
+		if ( ! self::should_show_warning() || ! self::is_core_updates_screen() ) {
 			return;
 		}
 
@@ -313,6 +313,41 @@ class Halt {
 			</form>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Warning above the UpdateBee screen content while the halt is active.
+	 */
+	public static function render_settings_banner(): void {
+		$expires = self::expires_at();
+		if ( null === $expires || ! Functions::can_access_options() ) {
+			return;
+		}
+
+		$action = admin_url( 'admin-post.php' );
+		?>
+		<div class="updatebee-updates-halt-banner-row" data-expires-at="<?php echo esc_attr( (string) $expires ); ?>">
+			<div class="updatebee-updates-halt-banner" role="status">
+				<p><?php echo esc_html( self::blocked_message() ); ?></p>
+				<form method="post" action="<?php echo esc_url( $action ); ?>">
+					<input type="hidden" name="action" value="<?php echo esc_attr( self::CLEAR_ACTION ); ?>" />
+					<?php wp_nonce_field( self::CLEAR_ACTION ); ?>
+					<button type="submit" class="updatebee-updates-halt-banner__action">
+						<?php esc_html_e( 'Turn updates back on', 'updatebee' ); ?>
+					</button>
+				</form>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Whether the current user should see a halt warning.
+	 *
+	 * @return bool True when a halt is active and this user can change it.
+	 */
+	private static function should_show_warning(): bool {
+		return self::is_active() && Functions::can_access_options();
 	}
 
 	/**
@@ -338,22 +373,16 @@ class Halt {
 	}
 
 	/**
-	 * Whether the current admin screen should show the halt warning.
+	 * Whether this request is the WordPress Updates screen.
 	 *
-	 * The warning belongs on WordPress's Updates screen and on UpdateBee's own screens.
+	 * UpdateBee's own screens render the warning in the page header instead.
 	 *
-	 * @return bool True when this request is one of those screens.
+	 * @return bool True on update-core.php.
 	 */
-	private static function notice_is_on_screen(): bool {
+	private static function is_core_updates_screen(): bool {
 		$page = isset( $GLOBALS['pagenow'] ) ? (string) $GLOBALS['pagenow'] : '';
-		if ( 'update-core.php' === $page ) {
-			return true;
-		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The page slug only chooses whether to show a notice.
-		$plugin_page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
-
-		return 'updatebee' === $plugin_page;
+		return 'update-core.php' === $page;
 	}
 
 	/**
