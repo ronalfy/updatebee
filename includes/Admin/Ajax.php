@@ -3208,7 +3208,10 @@ class Ajax {
 	}
 
 	/**
-	 * Queue the first batch of a vulnerability scan.
+	 * Step a Scan now pass and return its progress.
+	 *
+	 * `begin` rebuilds the queue. `next` checks five slugs. `release` hands
+	 * an unfinished queue back to the one-minute follow-up.
 	 */
 	public function start_vulnerability_scan(): void {
 		if ( ! Functions::can_access_options() ) {
@@ -3225,13 +3228,21 @@ class Ajax {
 			);
 		}
 
-		Vulnerability_Scan::start_now();
-		wp_send_json_success(
-			array(
-				'message'                 => __( 'A vulnerability scan has been scheduled.', 'updatebee' ),
-				'vulnerability_scan_next' => Vulnerability_Scan::next_label(),
-			)
-		);
+		$step = isset( $_POST['step'] ) ? sanitize_key( wp_unslash( $_POST['step'] ) ) : 'begin';
+		if ( 'release' === $step ) {
+			Vulnerability_Scan::release_manual_scan();
+			wp_send_json_success(
+				array(
+					'released' => true,
+				)
+			);
+		}
+
+		if ( 'next' === $step ) {
+			wp_send_json_success( Vulnerability_Scan::scan_next() );
+		}
+
+		wp_send_json_success( Vulnerability_Scan::begin_manual_scan() );
 	}
 
 	/**

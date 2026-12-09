@@ -22,7 +22,12 @@ import {
 	useState,
 } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { cancelCircleFilled, published, scheduled } from '@wordpress/icons';
+import {
+	cancelCircleFilled,
+	caution,
+	published,
+	scheduled,
+} from '@wordpress/icons';
 import {
 	Badge,
 	Button,
@@ -281,7 +286,11 @@ const readinessLabel = ( readiness: string ): string => {
  * @param readiness Readiness bucket from the upcoming payload.
  */
 const statusTone = ( readiness: string ): string => {
-	if ( 'eligible' === readiness || 'security' === readiness ) {
+	if ( 'security' === readiness ) {
+		return 'warning';
+	}
+
+	if ( 'eligible' === readiness ) {
 		return 'ready';
 	}
 
@@ -344,9 +353,11 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 				<span
 					className={ `updatebee-upcoming-status updatebee-upcoming-status-${ tone }` }
 				>
-					{ ( 'eligible' === readiness ||
-						'security' === readiness ) && (
+					{ 'eligible' === readiness && (
 						<span aria-hidden="true">{ published }</span>
+					) }
+					{ 'security' === readiness && (
+						<span aria-hidden="true">{ caution }</span>
 					) }
 					{ 'waiting' === readiness && (
 						<span aria-hidden="true">{ scheduled }</span>
