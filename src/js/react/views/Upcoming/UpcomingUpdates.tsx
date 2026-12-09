@@ -71,6 +71,7 @@ type Readiness =
 	| 'no_package'
 	| 'untested'
 	| 'eligible'
+	| 'security'
 	| 'halted';
 
 type HaltState = {
@@ -251,6 +252,8 @@ const readinessLabel = ( readiness: string ): string => {
 	switch ( readiness ) {
 		case 'eligible':
 			return __( 'Ready for next run', 'updatebee' );
+		case 'security':
+			return __( 'Security update', 'updatebee' );
 		case 'waiting':
 			return __( 'Waiting for delay', 'updatebee' );
 		case 'blocked':
@@ -278,7 +281,7 @@ const readinessLabel = ( readiness: string ): string => {
  * @param readiness Readiness bucket from the upcoming payload.
  */
 const statusTone = ( readiness: string ): string => {
-	if ( 'eligible' === readiness ) {
+	if ( 'eligible' === readiness || 'security' === readiness ) {
 		return 'ready';
 	}
 
@@ -341,7 +344,8 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 				<span
 					className={ `updatebee-upcoming-status updatebee-upcoming-status-${ tone }` }
 				>
-					{ 'eligible' === readiness && (
+					{ ( 'eligible' === readiness ||
+						'security' === readiness ) && (
 						<span aria-hidden="true">{ published }</span>
 					) }
 					{ 'waiting' === readiness && (
@@ -350,11 +354,12 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 					{ label }
 				</span>
 			) }
-			{ 'eligible' === readiness && '' !== installs && (
-				<span className="updatebee-upcoming-schedule-detail">
-					{ installs }
-				</span>
-			) }
+			{ ( 'eligible' === readiness || 'security' === readiness ) &&
+				'' !== installs && (
+					<span className="updatebee-upcoming-schedule-detail">
+						{ installs }
+					</span>
+				) }
 			{ 'waiting' === readiness && '' !== available && (
 				<span className="updatebee-upcoming-schedule-detail">
 					{ sprintf(
@@ -1066,7 +1071,8 @@ const UpcomingUpdates = () => {
 						label: __( 'Halted', 'updatebee' ),
 					},
 				],
-				getValue: ( { item } ) => item.Readiness,
+				getValue: ( { item } ) =>
+					'security' === item.Readiness ? 'eligible' : item.Readiness,
 				render: ( { item } ) => <ScheduleCell item={ item } />,
 			},
 		],

@@ -19,7 +19,9 @@ use UpdateBee\Functions;
 use UpdateBee\Options;
 use UpdateBee\Uninstall;
 use UpdateBee\Updater\License_Details;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\Updates\Vulnerability;
 
 /**
  * Output the advanced tab and content.
@@ -99,6 +101,11 @@ class Advanced {
 			'blockUntestedUpdates'         => 'on' === Options::get_options( 'block_untested_updates' ),
 			'upgradeNoticeKeywords'        => (string) Options::get_options( 'upgrade_notice_keywords' ),
 			'upgradeNoticeKeywordsEnabled' => Upgrade_Notice_Keywords::is_enabled(),
+			'vulnerabilityScanEnabled'     => Vulnerability::is_enabled(),
+			'vulnerabilityScanStartTime'   => Vulnerability::start_time(),
+			'vulnerabilityScanDays'        => Vulnerability::days_list(),
+			'vulnerabilityScanNext'        => Vulnerability_Scan::next_label(),
+			'vulnerabilityScanNonce'       => wp_create_nonce( 'updatebee-start-vulnerability-scan' ),
 			'slackWebhookUrl'              => (string) Options::get_options( 'slack_webhook_url' ),
 			'discordWebhookUrl'            => (string) Options::get_options( 'discord_webhook_url' ),
 			'adminBarEnabled'              => (bool) Options::get_options( Admin_Bar_Menu::OPTION_ENABLED ),

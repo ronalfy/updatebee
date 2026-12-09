@@ -505,6 +505,7 @@ class Registry {
 		);
 		$properties['upgrade_notice_keywords']         = self::string_property( __( 'Newline-separated upgrade-notice keywords.', 'updatebee' ) );
 		$properties['upgrade_notice_keywords_enabled'] = self::bool_property( __( 'Whether a matching upgrade notice skips the delay and the patches-only limit. Blocked items are not updated.', 'updatebee' ) );
+		$properties['vulnerability_scan_enabled']      = self::bool_property( __( 'Whether installed plugins and themes are checked against wpvulnerability.net. A fixing update can skip the delay. Blocked items are not updated.', 'updatebee' ) );
 		$properties['fatal_error_detection']           = self::bool_property( __( 'Whether post-update fatal detection is enabled.', 'updatebee' ) );
 		$properties['enable_core_emails']              = self::bool_property( __( 'Whether WordPress core update emails are enabled.', 'updatebee' ) );
 		$properties['slack_configured']                = self::bool_property( __( 'Whether a Slack webhook URL is saved. The URL itself is not returned.', 'updatebee' ) );
@@ -850,7 +851,7 @@ class Registry {
 							),
 							'reason'            => array(
 								'type' => 'string',
-								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled', 'halted' ),
+								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled', 'halted', 'security' ),
 							),
 							'next_eligible_run' => array(
 								'type'        => array( 'integer', 'null' ),

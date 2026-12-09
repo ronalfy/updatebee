@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Branding;
 use UpdateBee\Cron\Schedules;
 use UpdateBee\Cron\Updates_Cron;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Emails\Email_Failures;
 use UpdateBee\Emails\Email_Successes;
 use UpdateBee\Emails\Email_Updates_Available;
@@ -23,6 +24,7 @@ use UpdateBee\Options;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\Updates\Vulnerability;
 
 /**
  * JSON settings transfer. The Slack webhook is never exported or overwritten.
@@ -421,6 +423,13 @@ class Settings_Transfer {
 			}
 		}
 
+		if ( isset( $document['options'] ) && is_array( $document['options'] ) ) {
+			$scan_keys = array( 'vulnerability_scan_enabled', 'vulnerability_scan_start_time', 'vulnerability_scan_days_list' );
+			if ( array() !== array_intersect( $scan_keys, array_keys( $document['options'] ) ) ) {
+				Vulnerability_Scan::reschedule();
+			}
+		}
+
 		return true;
 	}
 
@@ -711,6 +720,10 @@ class Settings_Transfer {
 				return self::parse_bool( $value );
 			case 'days':
 				return self::parse_int( $value, 0, self::MAX_DAYS );
+			case 'clock_time':
+				return self::parse_clock_time( $value );
+			case 'day_list':
+				return self::parse_day_list( $value );
 			case 'keywords':
 				return self::parse_keywords( $value );
 			case 'text':
@@ -1103,6 +1116,9 @@ class Settings_Transfer {
 			'delay_updates'                    => 'days',
 			'upgrade_notice_keywords'          => 'keywords',
 			'upgrade_notice_keywords_enabled'  => 'bool',
+			'vulnerability_scan_enabled'       => 'bool',
+			'vulnerability_scan_start_time'    => 'clock_time',
+			'vulnerability_scan_days_list'     => 'day_list',
 			'block_untested_updates'           => 'on_off',
 			'fatal_error_detection'            => 'bool',
 			'fatal_email_recipients'           => 'email_list',
@@ -1243,6 +1259,44 @@ class Settings_Transfer {
 		}
 
 		return $value;
+	}
+
+	/**
+	 * Validate a site-timezone clock time.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string|\WP_Error Time as HH:MM.
+	 */
+	private static function parse_clock_time( $value ) {
+		if ( ! is_string( $value ) ) {
+			return self::rejected();
+		}
+
+		$time = Vulnerability::sanitize_start_time( $value );
+		if ( null === $time ) {
+			return self::rejected();
+		}
+
+		return $time;
+	}
+
+	/**
+	 * Validate weekday numbers from 1 (Sunday) through 7 (Saturday).
+	 *
+	 * @param mixed $value Raw value.
+	 * @return int[]|\WP_Error Selected days.
+	 */
+	private static function parse_day_list( $value ) {
+		if ( ! is_array( $value ) ) {
+			return self::rejected();
+		}
+
+		$days = Vulnerability::sanitize_days_list( $value );
+		if ( count( $days ) !== count( $value ) ) {
+			return self::rejected();
+		}
+
+		return $days;
 	}
 
 	/**

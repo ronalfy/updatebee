@@ -96,6 +96,9 @@ class Options {
 				)
 			),
 			'upgrade_notice_keywords_enabled'     => false,
+			'vulnerability_scan_enabled'          => false,
+			'vulnerability_scan_start_time'       => '00:00',
+			'vulnerability_scan_days_list'        => array( 1, 2, 3, 4, 5, 6, 7 ),
 			'block_untested_updates'              => 'off',
 			'fatal_error_detection'               => true,
 			'fatal_email_recipients'              => array(),
@@ -188,19 +191,60 @@ class Options {
 			 */
 			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
 			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options = self::replace_list_options( $cached_options, $key, $options );
 		} elseif ( is_array( $options ) && empty( $key ) ) {
 			$cached_options = Functions::parse_args_r( $options, $cached_options );
 			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
 			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options = self::replace_list_options( $cached_options, $key, $options );
 		} elseif ( is_array( $options ) && array_key_exists( $key, $cached_options ) ) {
 			$cached_options[ $key ] = $options;
 			$cached_options         = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
 			$cached_options         = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options         = self::replace_list_options( $cached_options, $key, $options );
 		} else {
 			return null;
 		}
 
 		return self::persist_options( $cached_options );
+	}
+
+	/**
+	 * Put replaced list options back after the defaults merge.
+	 *
+	 * A shorter weekday list would grow back to the default week because
+	 * parse_args_r keeps leftover default indexes.
+	 *
+	 * @param array<string, mixed>            $cached  Options after the defaults merge.
+	 * @param string                          $key     Key being updated, or empty for a batch.
+	 * @param array<int|string, mixed>|string $options Incoming options.
+	 * @return array<string, mixed> Options with replaced lists.
+	 */
+	private static function replace_list_options( array $cached, string $key, array|string $options ): array {
+		if ( ! is_array( $options ) ) {
+			return $cached;
+		}
+
+		$lists = array( 'vulnerability_scan_days_list' );
+		foreach ( $lists as $list_key ) {
+			if ( '' === $key && array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
+				$cached[ $list_key ] = array_values( $options[ $list_key ] );
+				continue;
+			}
+
+			if ( $key !== $list_key ) {
+				continue;
+			}
+
+			if ( array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
+				$cached[ $list_key ] = array_values( $options[ $list_key ] );
+				continue;
+			}
+
+			$cached[ $list_key ] = array_values( $options );
+		}
+
+		return $cached;
 	}
 
 	/**

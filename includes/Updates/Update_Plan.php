@@ -142,7 +142,9 @@ class Update_Plan {
 			return self::result( 'skip', 'untested', 'untested', __( 'Untested with this WordPress version', 'updatebee' ) );
 		}
 
-		$cuts_line = self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) );
+		$to_version = isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '';
+		$security   = Vulnerability::offer_fixes( $type, $id, $from_version, $to_version );
+		$cuts_line  = $security || self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) );
 		if ( ! $cuts_line ) {
 			$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 			if ( null !== $eligible && ( null === $next_run || $eligible > $next_run ) ) {
@@ -186,6 +188,16 @@ class Update_Plan {
 					self::format_time( $install_at )
 				),
 				$install_at
+			);
+		}
+
+		if ( $security ) {
+			return self::result(
+				'install',
+				'security',
+				'security',
+				__( 'Security update', 'updatebee' ),
+				$next_run
 			);
 		}
 
@@ -276,7 +288,7 @@ class Update_Plan {
 	/**
 	 * Whether the patch-only policy keeps this offer off the schedule.
 	 *
-	 * A matching upgrade notice still installs, so that offer is not held.
+	 * A matching upgrade notice or a vulnerability fixed by this offer still installs, so that offer is not held.
 	 * Unparseable versions are held, matching the updater.
 	 *
 	 * @param string               $type         plugin or theme.
@@ -299,7 +311,7 @@ class Update_Plan {
 			return false;
 		}
 
-		if ( self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) ) ) {
+		if ( self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) ) || Vulnerability::offer_fixes( $type, $id, $from_version, $to_version ) ) {
 			return false;
 		}
 

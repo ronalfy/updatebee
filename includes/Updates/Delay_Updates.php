@@ -193,7 +193,7 @@ class Delay_Updates {
 		}
 
 		if ( Update_Plan::delay_window_open( 'plugin', $plugin_file ) ) {
-			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) || Vulnerability::item_fixes( $item, 'plugin' ) ) {
 				return $update;
 			}
 
@@ -240,7 +240,7 @@ class Delay_Updates {
 		}
 
 		if ( Update_Plan::delay_window_open( 'theme', $theme_slug ) ) {
-			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) || Vulnerability::item_fixes( $item, 'theme' ) ) {
 				return $update;
 			}
 

@@ -55,7 +55,7 @@ class Upcoming {
 		$skipped  = 0;
 		foreach ( $rows as $row ) {
 			$bucket = isset( $row['Readiness'] ) ? (string) $row['Readiness'] : '';
-			if ( 'eligible' === $bucket ) {
+			if ( 'eligible' === $bucket || 'security' === $bucket ) {
 				++$eligible;
 			} elseif ( 'waiting' === $bucket ) {
 				++$waiting;

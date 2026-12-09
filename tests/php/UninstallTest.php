@@ -63,6 +63,9 @@ class UninstallTest extends TestCase {
 				'updatebee_hide_cau_importer',
 				'updatebee_webhooks',
 				'updatebee_url_check_notices',
+				'updatebee_plugin_vulnerabilities',
+				'updatebee_theme_vulnerabilities',
+				'updatebee_vulnerability_scan_cursor',
 				'updatebee_branding',
 			),
 			$deleted_site_meta
@@ -91,6 +94,7 @@ class UninstallTest extends TestCase {
 				'wp_update_plugins',
 				'wp_update_themes',
 				'wp_version_check',
+				'updatebee_vulnerability_scan',
 			),
 			$cleared_hooks
 		);

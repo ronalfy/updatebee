@@ -16,6 +16,7 @@ import AdvancedReset, { type ResetItem } from './AdvancedReset';
 import BrandingDrawer from './BrandingDrawer';
 import HideFeaturesDrawer from './HideFeaturesDrawer';
 import UpgradeNoticeKeywordsDrawer from './UpgradeNoticeKeywordsDrawer';
+import VulnerabilityScanDrawer from './VulnerabilityScanDrawer';
 
 type AdvancedMessagePayload = {
 	message?: string;
@@ -56,6 +57,8 @@ const AdvancedMain = () => {
 	const [ isSaving, setIsSaving ] = useState( false );
 	const [ isSavingUntested, setIsSavingUntested ] = useState( false );
 	const [ isSavingKeywords, setIsSavingKeywords ] = useState( false );
+	const [ isSavingVulnerability, setIsSavingVulnerability ] =
+		useState( false );
 	const [ isSavingAdminBar, setIsSavingAdminBar ] = useState( false );
 	const [ isSavingBranding, setIsSavingBranding ] = useState( false );
 	const [ isSavingSlack, setIsSavingSlack ] = useState( false );
@@ -90,6 +93,7 @@ const AdvancedMain = () => {
 		isSaving ||
 		isSavingUntested ||
 		isSavingKeywords ||
+		isSavingVulnerability ||
 		isSavingAdminBar ||
 		isSavingBranding ||
 		isSavingSlack ||
@@ -460,6 +464,7 @@ const AdvancedMain = () => {
 						isSaving ||
 						isSavingUntested ||
 						isSavingKeywords ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingAdminBar ||
@@ -624,6 +629,7 @@ const AdvancedMain = () => {
 					disabled={
 						isSaving ||
 						isSavingUntested ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingFeatures ||
@@ -636,11 +642,29 @@ const AdvancedMain = () => {
 					onSnackbar={ showSnackbar }
 				/>
 
+				<VulnerabilityScanDrawer
+					disabled={
+						isSaving ||
+						isSavingUntested ||
+						isSavingKeywords ||
+						isSavingSlack ||
+						isSavingDiscord ||
+						isSavingFeatures ||
+						isSavingAdminBar ||
+						isSavingBranding ||
+						isResetting ||
+						isDeactivating
+					}
+					onSavingChange={ setIsSavingVulnerability }
+					onSnackbar={ showSnackbar }
+				/>
+
 				<AdminBarMenuDrawer
 					disabled={
 						isSaving ||
 						isSavingUntested ||
 						isSavingKeywords ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingFeatures ||
@@ -658,6 +682,7 @@ const AdvancedMain = () => {
 							isSaving ||
 							isSavingUntested ||
 							isSavingKeywords ||
+							isSavingVulnerability ||
 							isSavingAdminBar ||
 							isSavingSlack ||
 							isSavingDiscord ||

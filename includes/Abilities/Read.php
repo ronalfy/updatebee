@@ -51,6 +51,7 @@ class Read {
 		$policy['delay_updates']                   = self::int_value( $options['delay_updates'] ?? 0 );
 		$policy['upgrade_notice_keywords']         = isset( $options['upgrade_notice_keywords'] ) && is_string( $options['upgrade_notice_keywords'] ) ? $options['upgrade_notice_keywords'] : '';
 		$policy['upgrade_notice_keywords_enabled'] = self::bool_value( $options['upgrade_notice_keywords_enabled'] ?? false );
+		$policy['vulnerability_scan_enabled']      = self::bool_value( $options['vulnerability_scan_enabled'] ?? false );
 		$policy['fatal_error_detection']           = self::bool_value( $options['fatal_error_detection'] ?? false );
 		$policy['enable_core_emails']              = self::bool_value( $options['enable_core_emails'] ?? false );
 		$policy['slack_configured']                = Slack_Webhook::is_configured();

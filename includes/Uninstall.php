@@ -16,6 +16,7 @@ use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Cron\Clear_Logs;
 use UpdateBee\Cron\Updates_Cron;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Emails\Available_Updates;
 use UpdateBee\Emails\Email_Failures;
 use UpdateBee\Emails\Email_Successes;
@@ -28,6 +29,7 @@ use UpdateBee\Tables\Table_Url_Checks;
 use UpdateBee\UrlChecks\Notices as Url_Check_Notices;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Halt;
+use UpdateBee\Updates\Vulnerability;
 use UpdateBee\Webhooks\Store as Webhook_Store;
 
 /**
@@ -116,6 +118,9 @@ class Uninstall {
 			CompanionAutoUpdate::HIDE_OPTION,
 			Webhook_Store::OPTION_KEY,
 			Url_Check_Notices::OPTION_KEY,
+			Vulnerability::PLUGIN_CACHE,
+			Vulnerability::THEME_CACHE,
+			Vulnerability::CURSOR_OPTION,
 		);
 	}
 
@@ -133,6 +138,7 @@ class Uninstall {
 			Updates_Cron::get_cron_hook( Updates_Cron::CONTEXT_PLUGINS ),
 			Updates_Cron::get_cron_hook( Updates_Cron::CONTEXT_THEMES ),
 			Updates_Cron::get_cron_hook( Updates_Cron::CONTEXT_CORE ),
+			Vulnerability_Scan::HOOK,
 		);
 	}
 
