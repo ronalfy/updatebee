@@ -75,6 +75,9 @@ class OptionsTest extends TestCase {
 		$this->assertFalse( $options['vulnerability_scan_enabled'] );
 		$this->assertSame( '00:00', $options['vulnerability_scan_start_time'] );
 		$this->assertSame( array( 1, 2, 3, 4, 5, 6, 7 ), $options['vulnerability_scan_days_list'] );
+		$this->assertSame( array(), $options['vulnerability_scan_alert_emails'] );
+		$this->assertFalse( $options['vulnerability_scan_notify_slack'] );
+		$this->assertFalse( $options['vulnerability_scan_notify_discord'] );
 		$this->assertSame( 'off', $options['block_untested_updates'] );
 		$this->assertTrue( $options['fatal_error_detection'] );
 		$this->assertSame( array(), $options['fatal_email_recipients'] );

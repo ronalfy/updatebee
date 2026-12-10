@@ -172,6 +172,11 @@ interface UpdateBeeAdvanced {
 	vulnerabilityScanDays: number[];
 	vulnerabilityScanNext: string;
 	vulnerabilityScanNonce: string;
+	vulnerabilityScanAlertEmails: string[];
+	vulnerabilityScanNotifySlack: boolean;
+	vulnerabilityScanNotifyDiscord: boolean;
+	slackWebhookConfigured: boolean;
+	discordWebhookConfigured: boolean;
 	slackWebhookUrl: string;
 	discordWebhookUrl: string;
 	adminBarEnabled: boolean;

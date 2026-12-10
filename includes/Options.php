@@ -99,6 +99,9 @@ class Options {
 			'vulnerability_scan_enabled'          => false,
 			'vulnerability_scan_start_time'       => '00:00',
 			'vulnerability_scan_days_list'        => array( 1, 2, 3, 4, 5, 6, 7 ),
+			'vulnerability_scan_alert_emails'     => array(),
+			'vulnerability_scan_notify_slack'     => false,
+			'vulnerability_scan_notify_discord'   => false,
 			'block_untested_updates'              => 'off',
 			'fatal_error_detection'               => true,
 			'fatal_email_recipients'              => array(),
@@ -225,7 +228,10 @@ class Options {
 			return $cached;
 		}
 
-		$lists = array( 'vulnerability_scan_days_list' );
+		$lists = array(
+			'vulnerability_scan_days_list',
+			'vulnerability_scan_alert_emails',
+		);
 		foreach ( $lists as $list_key ) {
 			if ( '' === $key && array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
 				$cached[ $list_key ] = array_values( $options[ $list_key ] );

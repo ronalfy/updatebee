@@ -41,6 +41,7 @@ use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Updates\Upcoming;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 use UpdateBee\Updates\Vulnerability;
+use UpdateBee\Updates\Vulnerability_Alerts;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Tables\Table_Logs;
@@ -3055,6 +3056,52 @@ class Ajax {
 			$to_save['vulnerability_scan_days_list'] = Vulnerability::sanitize_days_list( $scan_days );
 		}
 
+		if ( isset( $_POST['vulnerability_scan_alert_emails'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Addresses are sanitized below.
+			$raw_alert_emails = wp_unslash( $_POST['vulnerability_scan_alert_emails'] );
+			if ( is_array( $raw_alert_emails ) ) {
+				$alert_emails = $raw_alert_emails;
+			} elseif ( is_string( $raw_alert_emails ) ) {
+				$alert_emails = json_decode( $raw_alert_emails, true );
+			} else {
+				$alert_emails = null;
+			}
+
+			if ( ! is_array( $alert_emails ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Enter a valid email address.', 'updatebee' ),
+					)
+				);
+			}
+
+			$to_save['vulnerability_scan_alert_emails'] = Vulnerability_Alerts::sanitize_emails( $alert_emails );
+		}
+
+		if ( isset( $_POST['vulnerability_scan_notify_slack'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$notify_slack = wp_unslash( $_POST['vulnerability_scan_notify_slack'] );
+			if ( ! is_array( $notify_slack ) ) {
+				$notify_slack = Functions::sanitize_rest_boolean( $notify_slack );
+				if ( $notify_slack && ! Slack_Webhook::is_configured() ) {
+					$notify_slack = false;
+				}
+				$to_save['vulnerability_scan_notify_slack'] = $notify_slack;
+			}
+		}
+
+		if ( isset( $_POST['vulnerability_scan_notify_discord'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$notify_discord = wp_unslash( $_POST['vulnerability_scan_notify_discord'] );
+			if ( ! is_array( $notify_discord ) ) {
+				$notify_discord = Functions::sanitize_rest_boolean( $notify_discord );
+				if ( $notify_discord && ! Discord_Webhook::is_configured() ) {
+					$notify_discord = false;
+				}
+				$to_save['vulnerability_scan_notify_discord'] = $notify_discord;
+			}
+		}
+
 		$admin_bar_keys = array(
 			Admin_Bar_Menu::OPTION_ENABLED,
 			Admin_Bar_Menu::OPTION_SHOW_ADMIN,
@@ -3103,10 +3150,14 @@ class Ajax {
 			);
 		}
 
-		$saving_vulnerability = isset( $to_save['vulnerability_scan_enabled'] )
+		$saving_vulnerability_schedule = isset( $to_save['vulnerability_scan_enabled'] )
 			|| isset( $to_save['vulnerability_scan_start_time'] )
 			|| isset( $to_save['vulnerability_scan_days_list'] );
-		if ( $saving_vulnerability ) {
+		$saving_vulnerability          = $saving_vulnerability_schedule
+			|| isset( $to_save['vulnerability_scan_alert_emails'] )
+			|| isset( $to_save['vulnerability_scan_notify_slack'] )
+			|| isset( $to_save['vulnerability_scan_notify_discord'] );
+		if ( $saving_vulnerability_schedule ) {
 			Vulnerability_Scan::reschedule();
 		}
 
@@ -3192,10 +3243,13 @@ class Ajax {
 		}
 
 		if ( $saving_vulnerability ) {
-			$response['vulnerability_scan_enabled']    = (bool) Options::get_options( 'vulnerability_scan_enabled' );
-			$response['vulnerability_scan_start_time'] = Vulnerability::start_time();
-			$response['vulnerability_scan_days_list']  = Vulnerability::days_list();
-			$response['vulnerability_scan_next']       = Vulnerability_Scan::next_label();
+			$response['vulnerability_scan_enabled']        = (bool) Options::get_options( 'vulnerability_scan_enabled' );
+			$response['vulnerability_scan_start_time']     = Vulnerability::start_time();
+			$response['vulnerability_scan_days_list']      = Vulnerability::days_list();
+			$response['vulnerability_scan_next']           = Vulnerability_Scan::next_label();
+			$response['vulnerability_scan_alert_emails']   = Vulnerability_Alerts::recipients();
+			$response['vulnerability_scan_notify_slack']   = (bool) Options::get_options( 'vulnerability_scan_notify_slack' );
+			$response['vulnerability_scan_notify_discord'] = (bool) Options::get_options( 'vulnerability_scan_notify_discord' );
 		}
 
 		foreach ( $admin_bar_keys as $admin_bar_key ) {

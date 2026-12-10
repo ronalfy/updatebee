@@ -15,13 +15,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Admin\Admin_Bar_Menu;
 use UpdateBee\Admin\Feature_Visibility;
 use UpdateBee\Branding;
+use UpdateBee\Discord\Discord_Webhook;
 use UpdateBee\Functions;
 use UpdateBee\Options;
+use UpdateBee\Slack\Slack_Webhook;
 use UpdateBee\Uninstall;
 use UpdateBee\Updater\License_Details;
 use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 use UpdateBee\Updates\Vulnerability;
+use UpdateBee\Updates\Vulnerability_Alerts;
 
 /**
  * Output the advanced tab and content.
@@ -92,28 +95,33 @@ class Advanced {
 			is_string( $deps['version'] ) ? $deps['version'] : Functions::get_plugin_version()
 		);
 		$script_data = array(
-			'pluginName'                   => Functions::get_plugin_name(),
-			'saveNonce'                    => wp_create_nonce( 'updatebee-save-advanced-settings' ),
-			'resetNonce'                   => wp_create_nonce( 'updatebee-reset-options' ),
-			'canDeactivate'                => Uninstall::user_can_deactivate(),
-			'deactivateNonce'              => wp_create_nonce( 'updatebee-deactivate-plugin' ),
-			'delayUpdates'                 => absint( Options::get_options( 'delay_updates' ) ),
-			'blockUntestedUpdates'         => 'on' === Options::get_options( 'block_untested_updates' ),
-			'upgradeNoticeKeywords'        => (string) Options::get_options( 'upgrade_notice_keywords' ),
-			'upgradeNoticeKeywordsEnabled' => Upgrade_Notice_Keywords::is_enabled(),
-			'vulnerabilityScanEnabled'     => Vulnerability::is_enabled(),
-			'vulnerabilityScanStartTime'   => Vulnerability::start_time(),
-			'vulnerabilityScanDays'        => Vulnerability::days_list(),
-			'vulnerabilityScanNext'        => Vulnerability_Scan::next_label(),
-			'vulnerabilityScanNonce'       => wp_create_nonce( 'updatebee-start-vulnerability-scan' ),
-			'slackWebhookUrl'              => (string) Options::get_options( 'slack_webhook_url' ),
-			'discordWebhookUrl'            => (string) Options::get_options( 'discord_webhook_url' ),
-			'adminBarEnabled'              => (bool) Options::get_options( Admin_Bar_Menu::OPTION_ENABLED ),
-			'adminBarShowAdmin'            => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_ADMIN ),
-			'adminBarShowFrontend'         => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_FRONTEND ),
-			'hiddenFeatures'               => Feature_Visibility::get_hidden_features(),
-			'defaultScreen'                => Feature_Visibility::get_default_tab(),
-			'brandingLocked'               => Branding::is_locked(),
+			'pluginName'                     => Functions::get_plugin_name(),
+			'saveNonce'                      => wp_create_nonce( 'updatebee-save-advanced-settings' ),
+			'resetNonce'                     => wp_create_nonce( 'updatebee-reset-options' ),
+			'canDeactivate'                  => Uninstall::user_can_deactivate(),
+			'deactivateNonce'                => wp_create_nonce( 'updatebee-deactivate-plugin' ),
+			'delayUpdates'                   => absint( Options::get_options( 'delay_updates' ) ),
+			'blockUntestedUpdates'           => 'on' === Options::get_options( 'block_untested_updates' ),
+			'upgradeNoticeKeywords'          => (string) Options::get_options( 'upgrade_notice_keywords' ),
+			'upgradeNoticeKeywordsEnabled'   => Upgrade_Notice_Keywords::is_enabled(),
+			'vulnerabilityScanEnabled'       => Vulnerability::is_enabled(),
+			'vulnerabilityScanStartTime'     => Vulnerability::start_time(),
+			'vulnerabilityScanDays'          => Vulnerability::days_list(),
+			'vulnerabilityScanNext'          => Vulnerability_Scan::next_label(),
+			'vulnerabilityScanNonce'         => wp_create_nonce( 'updatebee-start-vulnerability-scan' ),
+			'vulnerabilityScanAlertEmails'   => Vulnerability_Alerts::recipients(),
+			'vulnerabilityScanNotifySlack'   => (bool) Options::get_options( 'vulnerability_scan_notify_slack' ),
+			'vulnerabilityScanNotifyDiscord' => (bool) Options::get_options( 'vulnerability_scan_notify_discord' ),
+			'slackWebhookConfigured'         => Slack_Webhook::is_configured(),
+			'discordWebhookConfigured'       => Discord_Webhook::is_configured(),
+			'slackWebhookUrl'                => (string) Options::get_options( 'slack_webhook_url' ),
+			'discordWebhookUrl'              => (string) Options::get_options( 'discord_webhook_url' ),
+			'adminBarEnabled'                => (bool) Options::get_options( Admin_Bar_Menu::OPTION_ENABLED ),
+			'adminBarShowAdmin'              => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_ADMIN ),
+			'adminBarShowFrontend'           => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_FRONTEND ),
+			'hiddenFeatures'                 => Feature_Visibility::get_hidden_features(),
+			'defaultScreen'                  => Feature_Visibility::get_default_tab(),
+			'brandingLocked'                 => Branding::is_locked(),
 		);
 
 		if ( ! $script_data['brandingLocked'] ) {
