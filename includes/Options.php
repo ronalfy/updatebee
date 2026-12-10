@@ -193,19 +193,22 @@ class Options {
 			 * @param mixed                $options        Incoming options.
 			 * @param bool                 $force          Force reload.
 			 */
-			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
-			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
-			$cached_options = self::replace_list_options( $cached_options, $key, $options );
+			$cached_options  = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults = $cached_options;
+			$cached_options  = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} elseif ( is_array( $options ) && empty( $key ) ) {
-			$cached_options = Functions::parse_args_r( $options, $cached_options );
-			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
-			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
-			$cached_options = self::replace_list_options( $cached_options, $key, $options );
+			$cached_options  = Functions::parse_args_r( $options, $cached_options );
+			$cached_options  = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults = $cached_options;
+			$cached_options  = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} elseif ( is_array( $options ) && array_key_exists( $key, $cached_options ) ) {
 			$cached_options[ $key ] = $options;
 			$cached_options         = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults        = $cached_options;
 			$cached_options         = Functions::parse_args_r( $cached_options, self::get_defaults() );
-			$cached_options         = self::replace_list_options( $cached_options, $key, $options );
+			$cached_options         = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} else {
 			return null;
 		}
@@ -217,38 +220,43 @@ class Options {
 	 * Put replaced list options back after the defaults merge.
 	 *
 	 * A shorter weekday list would grow back to the default week because
-	 * parse_args_r keeps leftover default indexes.
+	 * parse_args_r keeps leftover default indexes. Lists omitted from this
+	 * save keep the values they had before that merge.
 	 *
-	 * @param array<string, mixed>            $cached  Options after the defaults merge.
-	 * @param string                          $key     Key being updated, or empty for a batch.
-	 * @param array<int|string, mixed>|string $options Incoming options.
+	 * @param array<string, mixed>            $cached          Options after the defaults merge.
+	 * @param string                          $key             Key being updated, or empty for a batch.
+	 * @param array<int|string, mixed>|string $options         Incoming options.
+	 * @param array<string, mixed>            $before_defaults Options before the defaults merge.
 	 * @return array<string, mixed> Options with replaced lists.
 	 */
-	private static function replace_list_options( array $cached, string $key, array|string $options ): array {
-		if ( ! is_array( $options ) ) {
-			return $cached;
-		}
-
+	private static function replace_list_options( array $cached, string $key, array|string $options, array $before_defaults ): array {
 		$lists = array(
 			'vulnerability_scan_days_list',
 			'vulnerability_scan_alert_emails',
 		);
 		foreach ( $lists as $list_key ) {
-			if ( '' === $key && array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
+			$replacing_batch = is_array( $options )
+				&& '' === $key
+				&& array_key_exists( $list_key, $options )
+				&& is_array( $options[ $list_key ] );
+			if ( $replacing_batch ) {
 				$cached[ $list_key ] = array_values( $options[ $list_key ] );
 				continue;
 			}
 
-			if ( $key !== $list_key ) {
+			if ( $key === $list_key && is_array( $options ) ) {
+				if ( array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
+					$cached[ $list_key ] = array_values( $options[ $list_key ] );
+					continue;
+				}
+
+				$cached[ $list_key ] = array_values( $options );
 				continue;
 			}
 
-			if ( array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
-				$cached[ $list_key ] = array_values( $options[ $list_key ] );
-				continue;
+			if ( array_key_exists( $list_key, $before_defaults ) ) {
+				$cached[ $list_key ] = $before_defaults[ $list_key ];
 			}
-
-			$cached[ $list_key ] = array_values( $options );
 		}
 
 		return $cached;
