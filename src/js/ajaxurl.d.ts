@@ -175,6 +175,7 @@ interface UpdateBeeAdvanced {
 	vulnerabilityScanAlertEmails: string[];
 	vulnerabilityScanNotifySlack: boolean;
 	vulnerabilityScanNotifyDiscord: boolean;
+	vulnerabilityScanTriggerUpdateCron: boolean;
 	slackWebhookConfigured: boolean;
 	discordWebhookConfigured: boolean;
 	slackWebhookUrl: string;

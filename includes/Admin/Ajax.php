@@ -3102,6 +3102,14 @@ class Ajax {
 			}
 		}
 
+		if ( isset( $_POST['vulnerability_scan_trigger_update_cron'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$trigger_update_cron = wp_unslash( $_POST['vulnerability_scan_trigger_update_cron'] );
+			if ( ! is_array( $trigger_update_cron ) ) {
+				$to_save['vulnerability_scan_trigger_update_cron'] = Functions::sanitize_rest_boolean( $trigger_update_cron );
+			}
+		}
+
 		$admin_bar_keys = array(
 			Admin_Bar_Menu::OPTION_ENABLED,
 			Admin_Bar_Menu::OPTION_SHOW_ADMIN,
@@ -3156,7 +3164,8 @@ class Ajax {
 		$saving_vulnerability          = $saving_vulnerability_schedule
 			|| isset( $to_save['vulnerability_scan_alert_emails'] )
 			|| isset( $to_save['vulnerability_scan_notify_slack'] )
-			|| isset( $to_save['vulnerability_scan_notify_discord'] );
+			|| isset( $to_save['vulnerability_scan_notify_discord'] )
+			|| isset( $to_save['vulnerability_scan_trigger_update_cron'] );
 		if ( $saving_vulnerability_schedule ) {
 			Vulnerability_Scan::reschedule();
 		}
@@ -3243,13 +3252,14 @@ class Ajax {
 		}
 
 		if ( $saving_vulnerability ) {
-			$response['vulnerability_scan_enabled']        = (bool) Options::get_options( 'vulnerability_scan_enabled' );
-			$response['vulnerability_scan_start_time']     = Vulnerability::start_time();
-			$response['vulnerability_scan_days_list']      = Vulnerability::days_list();
-			$response['vulnerability_scan_next']           = Vulnerability_Scan::next_label();
-			$response['vulnerability_scan_alert_emails']   = Vulnerability_Alerts::recipients();
-			$response['vulnerability_scan_notify_slack']   = (bool) Options::get_options( 'vulnerability_scan_notify_slack' );
-			$response['vulnerability_scan_notify_discord'] = (bool) Options::get_options( 'vulnerability_scan_notify_discord' );
+			$response['vulnerability_scan_enabled']             = (bool) Options::get_options( 'vulnerability_scan_enabled' );
+			$response['vulnerability_scan_start_time']          = Vulnerability::start_time();
+			$response['vulnerability_scan_days_list']           = Vulnerability::days_list();
+			$response['vulnerability_scan_next']                = Vulnerability_Scan::next_label();
+			$response['vulnerability_scan_alert_emails']        = Vulnerability_Alerts::recipients();
+			$response['vulnerability_scan_notify_slack']        = (bool) Options::get_options( 'vulnerability_scan_notify_slack' );
+			$response['vulnerability_scan_notify_discord']      = (bool) Options::get_options( 'vulnerability_scan_notify_discord' );
+			$response['vulnerability_scan_trigger_update_cron'] = (bool) Options::get_options( 'vulnerability_scan_trigger_update_cron' );
 		}
 
 		foreach ( $admin_bar_keys as $admin_bar_key ) {
