@@ -3303,10 +3303,28 @@ class Ajax {
 		}
 
 		if ( 'next' === $step ) {
-			wp_send_json_success( Vulnerability_Scan::scan_next() );
+			self::send_vulnerability_progress( Vulnerability_Scan::scan_next() );
+			return;
 		}
 
-		wp_send_json_success( Vulnerability_Scan::begin_manual_scan() );
+		self::send_vulnerability_progress( Vulnerability_Scan::begin_manual_scan() );
+	}
+
+	/**
+	 * Return Scan now progress, or an error when another pass holds the queue.
+	 *
+	 * @param array<string, mixed> $progress Progress or busy payload.
+	 */
+	private static function send_vulnerability_progress( array $progress ): void {
+		if ( isset( $progress['busy'] ) && $progress['busy'] ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'A vulnerability scan is already running.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success( $progress );
 	}
 
 	/**

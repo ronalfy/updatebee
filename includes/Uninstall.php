@@ -121,6 +121,7 @@ class Uninstall {
 			Vulnerability::PLUGIN_CACHE,
 			Vulnerability::THEME_CACHE,
 			Vulnerability::CURSOR_OPTION,
+			Vulnerability_Scan::LOCK_OPTION,
 		);
 	}
 
