@@ -46,6 +46,26 @@ const normalizeDays = ( value: unknown ): number => {
 	return 0;
 };
 
+/**
+ * Whether a saved Slack URL can post.
+ *
+ * Matches Slack_Webhook::is_configured(): HTTPS only. esc_url_raw() can store other strings.
+ *
+ * @param value Saved webhook URL.
+ * @return True when the URL is a non-empty HTTPS URL.
+ */
+const isHttpsWebhookUrl = ( value: string ): boolean => {
+	if ( ! value.startsWith( 'https://' ) ) {
+		return false;
+	}
+
+	try {
+		return 'https:' === new URL( value ).protocol;
+	} catch {
+		return false;
+	}
+};
+
 const AdvancedMain = () => {
 	useEnableWpCompatOverlaySlot();
 	const [ delayUpdates, setDelayUpdates ] = useState(
@@ -80,6 +100,12 @@ const AdvancedMain = () => {
 		'string' === typeof updatebeeAdvanced.discordWebhookUrl
 			? updatebeeAdvanced.discordWebhookUrl
 			: ''
+	);
+	const [ slackWebhookConfigured, setSlackWebhookConfigured ] = useState(
+		Boolean( updatebeeAdvanced.slackWebhookConfigured )
+	);
+	const [ discordWebhookConfigured, setDiscordWebhookConfigured ] = useState(
+		Boolean( updatebeeAdvanced.discordWebhookConfigured )
 	);
 	const hiddenFeatures = Array.isArray( updatebeeAdvanced.hiddenFeatures )
 		? updatebeeAdvanced.hiddenFeatures
@@ -228,11 +254,12 @@ const AdvancedMain = () => {
 		)
 			.then( ( response ) => {
 				const payload = response.data.data;
-				setSlackWebhookUrl(
+				const savedUrl =
 					'string' === typeof payload.slack_webhook_url
 						? payload.slack_webhook_url
-						: slackWebhookUrl.trim()
-				);
+						: slackWebhookUrl.trim();
+				setSlackWebhookUrl( savedUrl );
+				setSlackWebhookConfigured( isHttpsWebhookUrl( savedUrl ) );
 				showSnackbar(
 					payload.message ||
 						__( 'Slack webhook has been saved.', 'updatebee' ),
@@ -269,11 +296,12 @@ const AdvancedMain = () => {
 		)
 			.then( ( response ) => {
 				const payload = response.data.data;
-				setDiscordWebhookUrl(
+				const savedUrl =
 					'string' === typeof payload.discord_webhook_url
 						? payload.discord_webhook_url
-						: discordWebhookUrl.trim()
-				);
+						: discordWebhookUrl.trim();
+				setDiscordWebhookUrl( savedUrl );
+				setDiscordWebhookConfigured( '' !== savedUrl );
 				showSnackbar(
 					payload.message ||
 						__( 'Discord webhook has been saved.', 'updatebee' ),
@@ -655,6 +683,8 @@ const AdvancedMain = () => {
 						isResetting ||
 						isDeactivating
 					}
+					slackWebhookConfigured={ slackWebhookConfigured }
+					discordWebhookConfigured={ discordWebhookConfigured }
 					onSavingChange={ setIsSavingVulnerability }
 					onSnackbar={ showSnackbar }
 				/>
