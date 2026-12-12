@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Admin\Delay_Notice;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Cron\Clear_Logs;
@@ -54,6 +55,7 @@ class Uninstall {
 		self::delete_tables();
 		self::clear_cron();
 		self::delete_transients();
+		Delay_Notice::delete_all();
 		Options::flush_cache();
 	}
 

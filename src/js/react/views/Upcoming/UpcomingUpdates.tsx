@@ -142,6 +142,7 @@ type UpcomingPayload = {
 	skipped?: number;
 	last_run?: LastRun | null;
 	delay_updates?: number;
+	delay_notice_dismissed?: boolean;
 	halt?: HaltState;
 	message?: string;
 };
@@ -630,12 +631,15 @@ const UpcomingUpdates = () => {
 		lastRun?.url_checks ?? []
 	);
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
+	const [ delayNoticeDismissed, setDelayNoticeDismissed ] = useState( false );
 	const [ halt, setHalt ] = useState< HaltState >( {
 		active: false,
 		expires_at: 0,
 		expires_label: '',
 	} );
 	const saveVersionRef = useRef( 0 );
+	const dismissInFlightRef = useRef( false );
+	const dismissHoldRef = useRef( false );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
 	const [ isBusy, setIsBusy ] = useState( false );
@@ -730,6 +734,18 @@ const UpcomingUpdates = () => {
 			setSkippedCount( normalizeDays( payload?.skipped ) );
 			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
+			if ( payload && 'delay_notice_dismissed' in payload ) {
+				const dismissed = true === payload.delay_notice_dismissed;
+				if ( dismissed ) {
+					dismissHoldRef.current = false;
+					setDelayNoticeDismissed( true );
+				} else if (
+					! dismissInFlightRef.current &&
+					! dismissHoldRef.current
+				) {
+					setDelayNoticeDismissed( false );
+				}
+			}
 			const nextHalt = normalizeHalt( payload?.halt );
 			setHalt( nextHalt );
 			if ( payload && 'halt' in payload && ! nextHalt.active ) {
@@ -768,6 +784,34 @@ const UpcomingUpdates = () => {
 				setIsLoading( false );
 			} );
 	}, [ applyPayload ] );
+
+	const dismissDelayNotice = useCallback( () => {
+		if ( dismissInFlightRef.current ) {
+			return;
+		}
+
+		dismissInFlightRef.current = true;
+		dismissHoldRef.current = true;
+		setDelayNoticeDismissed( true );
+		sendCommand( 'updatebee_dismiss_upcoming_delay_notice', {
+			nonce: updatebeeUpcoming.dismissDelayNonce,
+		} )
+			.catch( ( error: Error ) => {
+				dismissHoldRef.current = false;
+				setDelayNoticeDismissed( false );
+				showNotice(
+					error.message ||
+						__(
+							'The delay notice could not be dismissed.',
+							'updatebee'
+						),
+					'error'
+				);
+			} )
+			.finally( () => {
+				dismissInFlightRef.current = false;
+			} );
+	}, [ showNotice ] );
 
 	const openDelayModal = useCallback( () => {
 		setDelayError( '' );
@@ -1413,7 +1457,7 @@ const UpcomingUpdates = () => {
 					) }
 				</section>
 			</div>
-			{ 0 < delayUpdates && (
+			{ 0 < delayUpdates && ! delayNoticeDismissed && (
 				<div className="updatebee-upcoming-delay">
 					<Notice status="warning" isDismissible={ false }>
 						<span className="updatebee-upcoming-delay-copy">
@@ -1425,6 +1469,9 @@ const UpcomingUpdates = () => {
 							onClick={ openDelayModal }
 						>
 							{ __( 'Change delay', 'updatebee' ) }
+						</Button>
+						<Button variant="solid" onClick={ dismissDelayNotice }>
+							{ __( 'Dismiss', 'updatebee' ) }
 						</Button>
 					</Notice>
 				</div>

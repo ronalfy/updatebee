@@ -64,6 +64,7 @@ class Ajax {
 		add_action( 'wp_ajax_updatebee_reset_dashboard_settings', array( $this, 'reset_dashboard_settings' ) );
 		add_action( 'wp_ajax_updatebee_retrieve_upcoming_updates', array( $this, 'retrieve_upcoming_updates' ) );
 		add_action( 'wp_ajax_updatebee_save_upcoming_delay', array( $this, 'save_upcoming_delay' ) );
+		add_action( 'wp_ajax_updatebee_dismiss_upcoming_delay_notice', array( $this, 'dismiss_upcoming_delay_notice' ) );
 		add_action( 'wp_ajax_updatebee_skip_plugin_version', array( $this, 'skip_plugin_version' ) );
 		add_action( 'wp_ajax_updatebee_skip_theme_version', array( $this, 'skip_theme_version' ) );
 
@@ -147,7 +148,7 @@ class Ajax {
 
 		check_ajax_referer( 'updatebee-retrieve-upcoming-updates', 'nonce' );
 
-		wp_send_json_success( Upcoming::get_list() );
+		wp_send_json_success( $this->with_delay_notice( Upcoming::get_list() ) );
 	}
 
 	/**
@@ -185,10 +186,47 @@ class Ajax {
 			);
 		}
 
-		$response            = Upcoming::get_list();
+		$response            = $this->with_delay_notice( Upcoming::get_list() );
 		$response['message'] = __( 'Update delay has been saved.', 'updatebee' );
 
 		wp_send_json_success( $response );
+	}
+
+	/**
+	 * Remember that the current user closed the Upcoming delay warning.
+	 */
+	public function dismiss_upcoming_delay_notice(): void {
+		if ( ! Functions::can_access_options() ) {
+			wp_send_json_error();
+		}
+
+		check_ajax_referer( 'updatebee-dismiss-upcoming-delay-notice', 'nonce' );
+
+		if ( ! Delay_Notice::dismiss() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The delay notice could not be dismissed.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'delay_notice_dismissed' => true,
+			)
+		);
+	}
+
+	/**
+	 * Add the current user's delay-notice dismissal to an upcoming payload.
+	 *
+	 * @param array<string, mixed> $payload Upcoming list.
+	 * @return array<string, mixed> Payload with delay_notice_dismissed.
+	 */
+	private function with_delay_notice( array $payload ): array {
+		$payload['delay_notice_dismissed'] = Delay_Notice::is_dismissed();
+
+		return $payload;
 	}
 
 	/**
