@@ -1470,10 +1470,7 @@ const UpcomingUpdates = () => {
 						>
 							{ __( 'Change delay', 'updatebee' ) }
 						</Button>
-						<Button
-							variant="solid"
-							onClick={ dismissDelayNotice }
-						>
+						<Button variant="solid" onClick={ dismissDelayNotice }>
 							{ __( 'Dismiss', 'updatebee' ) }
 						</Button>
 					</Notice>
