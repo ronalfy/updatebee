@@ -67,6 +67,7 @@ class UninstallTest extends TestCase {
 				'updatebee_theme_vulnerabilities',
 				'updatebee_vulnerability_scan_cursor',
 				'updatebee_vulnerability_scan_lock',
+				'updatebee_vulnerability_scan_manual_results',
 				'updatebee_branding',
 			),
 			$deleted_site_meta
