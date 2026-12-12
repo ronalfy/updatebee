@@ -8,6 +8,7 @@
 namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
+use UpdateBee\Admin\Delay_Notice;
 use UpdateBee\Branding;
 use UpdateBee\Options;
 use UpdateBee\Uninstall;
@@ -35,9 +36,10 @@ class UninstallTest extends TestCase {
 		$deleted_site_meta  = array();
 		$cleared_hooks      = array();
 		$deleted_transients = array();
+		$deleted_user_meta  = array();
 		$queries            = array();
 
-		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients );
+		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients, $deleted_user_meta );
 		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
 		$this->set_mock_wpdb( $queries );
 
@@ -113,6 +115,7 @@ class UninstallTest extends TestCase {
 		$this->assertStringContainsString( 'wp_updatebee_logs', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_url_checks', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_url_check_results', implode( ' ', $queries ) );
+		$this->assertSame( array( Delay_Notice::META_KEY ), $deleted_user_meta );
 	}
 
 	/**
@@ -176,6 +179,7 @@ class UninstallTest extends TestCase {
 		$deleted_site_meta  = array();
 		$cleared_hooks      = array();
 		$deleted_transients = array();
+		$deleted_user_meta  = array();
 		$queries            = array();
 		$stored             = array(
 			Options::OPTIONS_KEY => array(
@@ -184,7 +188,7 @@ class UninstallTest extends TestCase {
 			),
 		);
 
-		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients );
+		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients, $deleted_user_meta );
 		MonkeyFunctions\when( 'get_site_option' )->alias(
 			static function ( $key, $fallback = false ) use ( &$stored ) {
 				if ( array_key_exists( $key, $stored ) ) {
@@ -228,10 +232,11 @@ class UninstallTest extends TestCase {
 		$deleted_site_meta  = array();
 		$cleared_hooks      = array();
 		$deleted_transients = array();
+		$deleted_user_meta  = array();
 		$queries            = array();
 		$switched           = array();
 
-		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients );
+		$this->stub_cleanup_functions( $deleted_options, $deleted_site_meta, $cleared_hooks, $deleted_transients, $deleted_user_meta );
 		MonkeyFunctions\when( 'is_multisite' )->justReturn( true );
 		MonkeyFunctions\when( 'get_sites' )->justReturn( array( 1, 2 ) );
 		MonkeyFunctions\when( 'switch_to_blog' )->alias(
@@ -256,8 +261,9 @@ class UninstallTest extends TestCase {
 	 * @param array<int, string> $deleted_site_meta  Option keys passed to delete_site_option.
 	 * @param array<int, string> $cleared_hooks      Hooks passed to wp_clear_scheduled_hook.
 	 * @param array<int, string> $deleted_transients Transient names passed to delete_site_transient.
+	 * @param array<int, string> $deleted_user_meta  Meta keys passed to delete_metadata.
 	 */
-	private function stub_cleanup_functions( array &$deleted_options, array &$deleted_site_meta, array &$cleared_hooks, array &$deleted_transients ): void {
+	private function stub_cleanup_functions( array &$deleted_options, array &$deleted_site_meta, array &$cleared_hooks, array &$deleted_transients, array &$deleted_user_meta ): void {
 		MonkeyFunctions\when( 'delete_option' )->alias(
 			static function ( $key ) use ( &$deleted_options ) {
 				$deleted_options[] = (string) $key;
@@ -279,6 +285,17 @@ class UninstallTest extends TestCase {
 		MonkeyFunctions\when( 'delete_site_transient' )->alias(
 			static function ( $transient ) use ( &$deleted_transients ) {
 				$deleted_transients[] = (string) $transient;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'delete_metadata' )->alias(
+			static function ( $meta_type, $object_id, $meta_key ) use ( &$deleted_user_meta ) {
+				unset( $object_id );
+
+				if ( 'user' === $meta_type ) {
+					$deleted_user_meta[] = (string) $meta_key;
+				}
+
 				return true;
 			}
 		);

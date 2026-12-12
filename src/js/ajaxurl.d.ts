@@ -19,6 +19,7 @@ declare const updatebeeDashboard: UpdateBeeDashboard;
 interface UpdateBeeUpcoming {
 	retrieveUpcomingNonce: string;
 	saveDelayNonce: string;
+	dismissDelayNonce: string;
 	refreshNonce: string;
 	schedulesUrl: string;
 	logsUrl: string;
