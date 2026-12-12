@@ -244,7 +244,10 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 					) }
 					{ skipped && (
 						<span className="updatebee-asset-update-skipped">
-							{ __( 'This version will be skipped.', 'updatebee' ) }
+							{ __(
+								'This version will be skipped.',
+								'updatebee'
+							) }
 						</span>
 					) }
 				</p>
