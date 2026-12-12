@@ -482,6 +482,165 @@ class TableLogsTest extends TestCase {
 	}
 
 	/**
+	 * Name, user, and version filters match a substring rather than the full value.
+	 */
+	public function test_get_logs_paginated_matches_text_filters_as_substrings(): void {
+		$this->stub_table_helpers();
+
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Users table.
+			 *
+			 * @var string
+			 */
+			public $users = 'wp_users';
+
+			/**
+			 * Last SQL query.
+			 *
+			 * @var string
+			 */
+			public $query_ran = '';
+
+			/**
+			 * Mock esc_like.
+			 *
+			 * @param string $text Text.
+			 * @return string
+			 */
+			public function esc_like( $text ) {
+				return addcslashes( $text, '_%\\' );
+			}
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Args.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				if ( isset( $args[0] ) && is_array( $args[0] ) && 1 === count( $args ) ) {
+					$args = $args[0];
+				}
+
+				foreach ( $args as $arg ) {
+					if ( is_int( $arg ) ) {
+						$query = preg_replace( '/%d/', (string) $arg, $query, 1 );
+						continue;
+					}
+
+					$query = preg_replace( '/%s/', "'" . $arg . "'", $query, 1 );
+				}
+
+				return $query;
+			}
+
+			/**
+			 * Mock get_var.
+			 *
+			 * @param string $query Query.
+			 * @return int
+			 */
+			public function get_var( $query ) {
+				$this->query_ran = $query;
+				return 0;
+			}
+
+			/**
+			 * Mock get_results.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				$this->query_ran = $query;
+				return array();
+			}
+		};
+
+		$this->set_mock_wpdb( $wpdb );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'name'         => 'Akis',
+					'user_id'      => 'ron',
+					'from_version' => '1.2',
+					'to_version'   => '2.0%',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "(name LIKE '%Akis%' OR slug LIKE '%Akis%')", $wpdb->query_ran );
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%ron%' OR display_name LIKE '%ron%' )", $wpdb->query_ran );
+		$this->assertStringNotContainsString( 'user_id NOT IN', $wpdb->query_ran );
+		$this->assertStringContainsString( "(from_version LIKE '%1.2%')", $wpdb->query_ran );
+		$this->assertStringContainsString( "(to_version LIKE '%2.0\\%%')", $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'None',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%None%' OR display_name LIKE '%None%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'non',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%non%' OR display_name LIKE '%non%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'xyz',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%xyz%' OR display_name LIKE '%xyz%' )", $wpdb->query_ran );
+		$this->assertStringNotContainsString( 'user_id NOT IN', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'search' => 'None',
+			)
+		);
+
+		$this->assertStringContainsString( "name LIKE '%None%'", $wpdb->query_ran );
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%None%' OR display_name LIKE '%None%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'name'         => '   ',
+					'from_version' => '',
+				),
+			)
+		);
+
+		$this->assertStringNotContainsString( 'LIKE', $wpdb->query_ran );
+	}
+
+	/**
 	 * Paginated logs and exports accept the security status filter.
 	 */
 	public function test_log_queries_accept_security_status_filter(): void {

@@ -421,6 +421,9 @@ const LogsMain = () => {
 				label: __( 'Name', 'updatebee' ),
 				enableGlobalSearch: true,
 				enableHiding: false,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 				getValue: ( { item } ) =>
 					`${ item.Name } ${ item.Slug }`.trim(),
 				render: ( { item } ) => (
@@ -436,12 +439,18 @@ const LogsMain = () => {
 				type: 'text',
 				label: __( 'User', 'updatebee' ),
 				enableGlobalSearch: true,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 			},
 			{
 				id: 'FromVersion',
 				type: 'text',
 				label: __( 'Version From', 'updatebee' ),
 				enableGlobalSearch: false,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 				render: ( { item } ) => item.FromVersion || ' - ',
 			},
 			{
@@ -449,6 +458,9 @@ const LogsMain = () => {
 				type: 'text',
 				label: __( 'Version To', 'updatebee' ),
 				enableGlobalSearch: false,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 			},
 			{
 				id: 'UpdateOffer',
