@@ -16,6 +16,7 @@ use UpdateBee\Functions;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Skip_Version;
+use UpdateBee\Updates\Vulnerability;
 
 /**
  * Available update collection for email and Slack reports.
@@ -286,7 +287,7 @@ class Available_Updates {
 	 * The read bypasses the blocked-update filter so a blocked plugin still shows its offer.
 	 *
 	 * @param string $file Plugin basename.
-	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string, skipped: bool, skip_nonce: string}|null
+	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string, skipped: bool, skip_nonce: string, security: bool, security_message: string}|null
 	 */
 	public static function plugin_offer( string $file ): ?array {
 		if ( '' === $file ) {
@@ -307,17 +308,25 @@ class Available_Updates {
 			return null;
 		}
 
-		$offer = self::format_offer(
+		$current_version = Functions::get_plugin_current_version( $file );
+		$offer           = self::format_offer(
 			$updates->response[ $file ],
-			Functions::get_plugin_current_version( $file ),
+			$current_version,
 			'updatebee-plugin-update-' . $file
 		);
 		if ( null === $offer ) {
 			return null;
 		}
 
-		$offer['skipped']    = Skip_Version::is_skipped( 'plugin', $file, $offer['new_version'] );
-		$offer['skip_nonce'] = wp_create_nonce( 'updatebee-plugin-skip-' . $file );
+		$offer['skipped']          = Skip_Version::is_skipped( 'plugin', $file, $offer['new_version'] );
+		$offer['skip_nonce']       = wp_create_nonce( 'updatebee-plugin-skip-' . $file );
+		$offer['security']         = Vulnerability::offer_fixes( 'plugin', $file, $current_version, $offer['new_version'] );
+		$offer['security_message'] = $offer['security']
+			? Vulnerability::security_update_message(
+				$offer['new_version'],
+				Vulnerability::fixed_issue_labels( 'plugin', $file, $current_version, $offer['new_version'] )
+			)
+			: '';
 
 		return $offer;
 	}
@@ -328,7 +337,7 @@ class Available_Updates {
 	 * The read bypasses the blocked-update filter so a blocked theme still shows its offer.
 	 *
 	 * @param string $stylesheet Theme stylesheet.
-	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string, skipped: bool, skip_nonce: string}|null
+	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string, skipped: bool, skip_nonce: string, security: bool, security_message: string}|null
 	 */
 	public static function theme_offer( string $stylesheet ): ?array {
 		if ( '' === $stylesheet ) {
@@ -349,17 +358,25 @@ class Available_Updates {
 			return null;
 		}
 
-		$offer = self::format_offer(
+		$current_version = Functions::get_theme_current_version( $stylesheet );
+		$offer           = self::format_offer(
 			$updates->response[ $stylesheet ],
-			Functions::get_theme_current_version( $stylesheet ),
+			$current_version,
 			'updatebee-theme-update-' . $stylesheet
 		);
 		if ( null === $offer ) {
 			return null;
 		}
 
-		$offer['skipped']    = Skip_Version::is_skipped( 'theme', $stylesheet, $offer['new_version'] );
-		$offer['skip_nonce'] = wp_create_nonce( 'updatebee-theme-skip-' . $stylesheet );
+		$offer['skipped']          = Skip_Version::is_skipped( 'theme', $stylesheet, $offer['new_version'] );
+		$offer['skip_nonce']       = wp_create_nonce( 'updatebee-theme-skip-' . $stylesheet );
+		$offer['security']         = Vulnerability::offer_fixes( 'theme', $stylesheet, $current_version, $offer['new_version'] );
+		$offer['security_message'] = $offer['security']
+			? Vulnerability::security_update_message(
+				$offer['new_version'],
+				Vulnerability::fixed_issue_labels( 'theme', $stylesheet, $current_version, $offer['new_version'] )
+			)
+			: '';
 
 		return $offer;
 	}

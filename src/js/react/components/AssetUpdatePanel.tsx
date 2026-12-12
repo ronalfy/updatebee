@@ -13,6 +13,8 @@ export type AssetUpdate = {
 	nonce: string;
 	skipped: boolean;
 	skip_nonce: string;
+	security?: boolean;
+	security_message?: string;
 };
 
 type SnackbarType = 'success' | 'error' | 'warning' | 'info';
@@ -232,56 +234,63 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 	] );
 
 	return (
-		<div className="updatebee-asset-update">
-			<p className="updatebee-asset-update-version">
-				{ sprintf(
-					/* translators: %s: version number. */
-					__( 'Version %s is available.', 'updatebee' ),
-					update.new_version
+		<>
+			<div className="updatebee-asset-update">
+				<p className="updatebee-asset-update-version">
+					{ sprintf(
+						/* translators: %s: version number. */
+						__( 'Version %s is available.', 'updatebee' ),
+						update.new_version
+					) }
+					{ skipped && (
+						<span className="updatebee-asset-update-skipped">
+							{ __( 'This version will be skipped.', 'updatebee' ) }
+						</span>
+					) }
+				</p>
+				{ '' !== update.upgrade_notice && (
+					<div className="updatebee-asset-update-notice">
+						<RawHTML>{ update.upgrade_notice }</RawHTML>
+					</div>
 				) }
-				{ skipped && (
-					<span className="updatebee-asset-update-skipped">
-						{ __( 'This version will be skipped.', 'updatebee' ) }
-					</span>
+				<Button
+					variant="outline"
+					loading={ isSkipping }
+					loadingAnnouncement={
+						skipped
+							? __( 'Removing this version skip…', 'updatebee' )
+							: __( 'Skipping this version…', 'updatebee' )
+					}
+					disabled={ disabled || isUpdating || isSkipping }
+					onClick={ handleSkip }
+				>
+					{ skipped
+						? __( 'Undo skip', 'updatebee' )
+						: __( 'Skip this version', 'updatebee' ) }
+				</Button>
+				<Button
+					variant="solid"
+					loading={ isUpdating }
+					loadingAnnouncement={
+						'plugin' === kind
+							? __( 'Updating plugin…', 'updatebee' )
+							: __( 'Updating theme…', 'updatebee' )
+					}
+					disabled={ ! canUpdate }
+					onClick={ handleUpdate }
+				>
+					{ __( 'Update now', 'updatebee' ) }
+				</Button>
+				{ '' !== reason && (
+					<p className="updatebee-asset-update-reason">{ reason }</p>
 				) }
-			</p>
-			{ '' !== update.upgrade_notice && (
-				<div className="updatebee-asset-update-notice">
-					<RawHTML>{ update.upgrade_notice }</RawHTML>
-				</div>
+			</div>
+			{ update.security && update.security_message && (
+				<p className="updatebee-asset-update-security">
+					{ update.security_message }
+				</p>
 			) }
-			<Button
-				variant="outline"
-				loading={ isSkipping }
-				loadingAnnouncement={
-					skipped
-						? __( 'Removing this version skip…', 'updatebee' )
-						: __( 'Skipping this version…', 'updatebee' )
-				}
-				disabled={ disabled || isUpdating || isSkipping }
-				onClick={ handleSkip }
-			>
-				{ skipped
-					? __( 'Undo skip', 'updatebee' )
-					: __( 'Skip this version', 'updatebee' ) }
-			</Button>
-			<Button
-				variant="solid"
-				loading={ isUpdating }
-				loadingAnnouncement={
-					'plugin' === kind
-						? __( 'Updating plugin…', 'updatebee' )
-						: __( 'Updating theme…', 'updatebee' )
-				}
-				disabled={ ! canUpdate }
-				onClick={ handleUpdate }
-			>
-				{ __( 'Update now', 'updatebee' ) }
-			</Button>
-			{ '' !== reason && (
-				<p className="updatebee-asset-update-reason">{ reason }</p>
-			) }
-		</div>
+		</>
 	);
 };
 
