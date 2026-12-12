@@ -19,6 +19,7 @@ use UpdateBee\Admin\Command_Palette;
 use UpdateBee\Admin\Network_Admin_Bar;
 use UpdateBee\Admin\Plugin_Settings_Links;
 use UpdateBee\Admin\Hide_Updates_Column;
+use UpdateBee\Admin\Security_Update_Notice;
 use UpdateBee\Admin\Register_Options_Page;
 use UpdateBee\Admin\Upcoming_Menu;
 use UpdateBee\Admin\Policy_Transfer;
@@ -238,6 +239,13 @@ class Plugin {
 	private Hide_Updates_Column $hide_updates_column;
 
 	/**
+	 * Security-update rows on the WordPress Plugins screen.
+	 *
+	 * @var Security_Update_Notice
+	 */
+	private Security_Update_Notice $security_update_notice;
+
+	/**
 	 * Network admin bar menu items.
 	 *
 	 * @var Network_Admin_Bar
@@ -329,6 +337,9 @@ class Plugin {
 
 		$this->hide_updates_column = new Hide_Updates_Column();
 		$this->hide_updates_column->run();
+
+		$this->security_update_notice = new Security_Update_Notice();
+		$this->security_update_notice->run();
 
 		$this->admin_register_options_page = new Register_Options_Page();
 		$this->admin_register_options_page->run();

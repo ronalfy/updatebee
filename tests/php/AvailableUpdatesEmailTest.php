@@ -19,6 +19,7 @@ use UpdateBee\Options;
 use UpdateBee\Slack\Slack_Available_Updates;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Version_Controlled;
+use UpdateBee\Updates\Vulnerability;
 
 /**
  * Available updates email test case.
@@ -589,6 +590,8 @@ class AvailableUpdatesEmailTest extends TestCase {
 		$this->assertSame( 'update-nonce', $offer['nonce'] );
 		$this->assertFalse( $offer['skipped'] );
 		$this->assertSame( 'update-nonce', $offer['skip_nonce'] );
+		$this->assertFalse( $offer['security'] );
+		$this->assertSame( '', $offer['security_message'] );
 		$this->assertArrayNotHasKey( 'package', $offer );
 	}
 
@@ -677,6 +680,48 @@ class AvailableUpdatesEmailTest extends TestCase {
 	}
 
 	/**
+	 * A scan with no stored range does not mark the offer as a security update.
+	 */
+	public function test_plugin_offer_security_is_false_without_a_fixing_range(): void {
+		$this->stub_offer_helpers( '1.0' );
+		$this->stub_security_scan( true, null );
+
+		$offer = Available_Updates::plugin_offer( 'akismet/akismet.php' );
+
+		$this->assertIsArray( $offer );
+		$this->assertFalse( $offer['security'] );
+		$this->assertSame( '', $offer['security_message'] );
+	}
+
+	/**
+	 * An offer that leaves an affected range is a security update.
+	 */
+	public function test_plugin_offer_security_is_true_when_the_offer_leaves_the_range(): void {
+		$this->stub_offer_helpers( '1.0' );
+		$this->stub_security_scan( true, $this->fixing_vulnerability_cache() );
+
+		$offer = Available_Updates::plugin_offer( 'akismet/akismet.php' );
+
+		$this->assertIsArray( $offer );
+		$this->assertTrue( $offer['security'] );
+		$this->assertSame( 'Version 2.0 fixes a known security issue: CVE-1.', $offer['security_message'] );
+	}
+
+	/**
+	 * A fixing range stays unmarked while the scan is off.
+	 */
+	public function test_plugin_offer_security_stays_false_while_the_scan_is_off(): void {
+		$this->stub_offer_helpers( '1.0' );
+		$this->stub_security_scan( false, $this->fixing_vulnerability_cache() );
+
+		$offer = Available_Updates::plugin_offer( 'akismet/akismet.php' );
+
+		$this->assertIsArray( $offer );
+		$this->assertFalse( $offer['security'] );
+		$this->assertSame( '', $offer['security_message'] );
+	}
+
+	/**
 	 * A newer theme version includes its upgrade notice.
 	 */
 	public function test_theme_offer_returns_newer_version(): void {
@@ -751,6 +796,8 @@ class AvailableUpdatesEmailTest extends TestCase {
 		$this->assertTrue( $offer['has_package'] );
 		$this->assertFalse( $offer['skipped'] );
 		$this->assertSame( 'theme-nonce', $offer['skip_nonce'] );
+		$this->assertFalse( $offer['security'] );
+		$this->assertSame( '', $offer['security_message'] );
 		$this->assertArrayNotHasKey( 'package', $offer );
 	}
 
@@ -965,6 +1012,62 @@ class AvailableUpdatesEmailTest extends TestCase {
 					),
 				);
 			}
+		);
+	}
+
+	/**
+	 * Turn the vulnerability scan on or off and optionally store a plugin cache.
+	 *
+	 * @param bool                      $enabled Whether the scan is on.
+	 * @param array<string, mixed>|null $cache   Plugin vulnerability map, or null when none is stored.
+	 */
+	private function stub_security_scan( bool $enabled, ?array $cache ): void {
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( $enabled ) {
+				if ( 'updatebee_options' === $key ) {
+					return array(
+						'vulnerability_scan_enabled' => $enabled,
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $default_value = false ) use ( $cache ) {
+				if ( Vulnerability::PLUGIN_CACHE === $key && is_array( $cache ) ) {
+					return $cache;
+				}
+
+				return $default_value;
+			}
+		);
+		Options::flush_cache();
+	}
+
+	/**
+	 * Cache entry where 1.0 is affected and 2.0 is not.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function fixing_vulnerability_cache(): array {
+		return array(
+			'akismet' => array(
+				'fetched_at'      => 1,
+				'known'           => true,
+				'vulnerabilities' => array(
+					array(
+						'min_version'  => '',
+						'min_operator' => '',
+						'max_version'  => '2.0',
+						'max_operator' => 'lt',
+						'unfixed'      => false,
+						'name'         => 'Old issue',
+						'cve'          => 'CVE-1',
+					),
+				),
+			),
 		);
 	}
 
