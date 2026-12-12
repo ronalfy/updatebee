@@ -355,6 +355,9 @@ const TranslationsMain = () => {
 				label: __( 'Translation name', 'updatebee' ),
 				enableGlobalSearch: true,
 				enableHiding: false,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 				render: ( { item } ) => (
 					<TranslationNameCell name={ item.EnglishName } />
 				),
@@ -364,12 +367,18 @@ const TranslationsMain = () => {
 				type: 'text',
 				label: __( 'Locale', 'updatebee' ),
 				enableGlobalSearch: true,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 			},
 			{
 				id: 'NativeName',
 				type: 'text',
 				label: __( 'Localized name', 'updatebee' ),
 				enableGlobalSearch: true,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 			},
 			{
 				id: 'status',
