@@ -581,8 +581,52 @@ class TableLogsTest extends TestCase {
 
 		$this->assertStringContainsString( "(name LIKE '%Akis%' OR slug LIKE '%Akis%')", $wpdb->query_ran );
 		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%ron%' OR display_name LIKE '%ron%' )", $wpdb->query_ran );
+		$this->assertStringNotContainsString( 'user_id NOT IN', $wpdb->query_ran );
 		$this->assertStringContainsString( "(from_version LIKE '%1.2%')", $wpdb->query_ran );
 		$this->assertStringContainsString( "(to_version LIKE '%2.0\\%%')", $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'None',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%None%' OR display_name LIKE '%None%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'non',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%non%' OR display_name LIKE '%non%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'filters' => array(
+					'user_id' => 'xyz',
+				),
+			)
+		);
+
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%xyz%' OR display_name LIKE '%xyz%' )", $wpdb->query_ran );
+		$this->assertStringNotContainsString( 'user_id NOT IN', $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'search' => 'None',
+			)
+		);
+
+		$this->assertStringContainsString( "name LIKE '%None%'", $wpdb->query_ran );
+		$this->assertStringContainsString( "user_id IN ( SELECT ID FROM wp_users WHERE user_nicename LIKE '%None%' OR display_name LIKE '%None%' )", $wpdb->query_ran );
+		$this->assertStringContainsString( 'user_id NOT IN ( SELECT ID FROM wp_users )', $wpdb->query_ran );
 
 		Table_Logs::get_logs_paginated(
 			array(

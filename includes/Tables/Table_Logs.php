@@ -293,11 +293,14 @@ class Table_Logs extends Tables {
 		$search = is_string( $args['search'] ) ? trim( $args['search'] ) : '';
 		if ( '' !== $search ) {
 			$like     = '%' . $wpdb->esc_like( $search ) . '%';
-			$where[]  = "( name LIKE %s OR slug LIKE %s OR user_id IN ( SELECT ID FROM {$wpdb->users} WHERE user_nicename LIKE %s OR display_name LIKE %s ) )";
 			$values[] = $like;
 			$values[] = $like;
-			$values[] = $like;
-			$values[] = $like;
+			$user_sql = self::user_match_sql( $search, $values );
+			if ( '' === $user_sql ) {
+				$where[] = '( name LIKE %s OR slug LIKE %s )';
+			} else {
+				$where[] = '( name LIKE %s OR slug LIKE %s OR ' . $user_sql . ' )';
+			}
 		}
 
 		$filters        = is_array( $args['filters'] ) ? $args['filters'] : array();
@@ -368,6 +371,8 @@ class Table_Logs extends Tables {
 	 *
 	 * Name matches the item name or slug. User matches the account nicename or
 	 * display name, because the table stores a user ID and the screen shows a name.
+	 * When the term is contained in the translated "None" label, rows with no
+	 * matching account are included too.
 	 *
 	 * @param array<int, string>   $where   WHERE fragments.
 	 * @param array<int, mixed>    $values  Prepared values.
@@ -406,14 +411,47 @@ class Table_Logs extends Tables {
 		}
 
 		$term = trim( $filters['user_id'] );
-		if ( '' === $term || ! isset( $wpdb->users ) || ! is_string( $wpdb->users ) || '' === $wpdb->users ) {
+		if ( '' === $term ) {
 			return;
 		}
 
+		$user_sql = self::user_match_sql( $term, $values );
+		if ( '' === $user_sql ) {
+			return;
+		}
+
+		$where[] = $user_sql;
+	}
+
+	/**
+	 * Match a user name, and rows shown as None when the term matches that label.
+	 *
+	 * The screen shows the translated "None" label for automatic updates and
+	 * deleted accounts. Those rows have no matching account, so they are included
+	 * when the term is a case-insensitive substring of that label.
+	 *
+	 * @param string            $term   Search term.
+	 * @param array<int, mixed> $values Prepared values. LIKE placeholders are appended in SQL order.
+	 * @return string SQL fragment, or an empty string when the users table is unavailable.
+	 */
+	private static function user_match_sql( string $term, array &$values ): string {
+		global $wpdb;
+
+		if ( ! isset( $wpdb->users ) || ! is_string( $wpdb->users ) || '' === $wpdb->users ) {
+			return '';
+		}
+
 		$like     = '%' . $wpdb->esc_like( $term ) . '%';
-		$where[]  = "user_id IN ( SELECT ID FROM {$wpdb->users} WHERE user_nicename LIKE %s OR display_name LIKE %s )";
 		$values[] = $like;
 		$values[] = $like;
+
+		$account_match = "user_id IN ( SELECT ID FROM {$wpdb->users} WHERE user_nicename LIKE %s OR display_name LIKE %s )";
+		$fallback      = _x( 'None', 'No user found', 'updatebee' );
+		if ( is_string( $fallback ) && '' !== $fallback && false !== stripos( $fallback, $term ) ) {
+			return '( ' . $account_match . " OR user_id NOT IN ( SELECT ID FROM {$wpdb->users} ) )";
+		}
+
+		return $account_match;
 	}
 
 	/**
