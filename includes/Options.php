@@ -49,43 +49,43 @@ class Options {
 	 */
 	private static function get_defaults(): array {
 		$defaults = array(
-			'major_auto_updates'                  => 'off',
-			'minor_auto_updates'                  => 'on',
-			'plugin_auto_updates'                 => 'off',
-			'plugin_auto_updates_custom'          => 'off', /* choose per plugin */
-			'plugin_manual_updates_only'          => 'off',
-			'plugin_auto_updates_patches_only'    => 'off',
-			'plugin_updates_disabled'             => 'off', /* all plugin updates disabled */
-			'theme_auto_updates'                  => 'off',
-			'theme_auto_updates_custom'           => 'off', /* choose per theme */
-			'theme_manual_updates_only'           => 'off',
-			'theme_auto_updates_patches_only'     => 'off',
-			'theme_updates_disabled'              => 'off', /* all theme updates disabled */
-			'translation_auto_updates'            => 'on',
-			'translation_auto_updates_custom'     => 'off', /* choose per translation */
-			'translation_manual_updates_only'     => 'off',
-			'translation_updates_disabled'        => 'off', /* all translation updates disabled */
-			'auto_update_plugins'                 => array(),
-			'auto_update_plugins_patches'         => array(), /* plugin files limited to patch auto-updates. */
-			'blocked_plugins'                     => array(),
-			'skipped_plugin_versions'             => array(),
-			'auto_update_themes'                  => array(),
-			'auto_update_themes_patches'          => array(), /* theme slugs limited to patch auto-updates. */
-			'blocked_themes'                      => array(),
-			'skipped_theme_versions'              => array(),
-			'auto_update_translations'            => array(),
-			'blocked_translations'                => array(),
-			'enable_core_emails'                  => true,
-			'core_email_recipients'               => array(),
-			'clear_logs_days'                     => 0,
-			'slack_webhook_url'                   => '',
-			'slack_enabled'                       => false,
-			'slack_skip_delayed'                  => false,
-			'discord_webhook_url'                 => '',
-			'discord_enabled'                     => false,
-			'discord_skip_delayed'                => false,
-			'delay_updates'                       => 0,
-			'upgrade_notice_keywords'             => implode(
+			'major_auto_updates'                     => 'off',
+			'minor_auto_updates'                     => 'on',
+			'plugin_auto_updates'                    => 'off',
+			'plugin_auto_updates_custom'             => 'off', /* choose per plugin */
+			'plugin_manual_updates_only'             => 'off',
+			'plugin_auto_updates_patches_only'       => 'off',
+			'plugin_updates_disabled'                => 'off', /* all plugin updates disabled */
+			'theme_auto_updates'                     => 'off',
+			'theme_auto_updates_custom'              => 'off', /* choose per theme */
+			'theme_manual_updates_only'              => 'off',
+			'theme_auto_updates_patches_only'        => 'off',
+			'theme_updates_disabled'                 => 'off', /* all theme updates disabled */
+			'translation_auto_updates'               => 'on',
+			'translation_auto_updates_custom'        => 'off', /* choose per translation */
+			'translation_manual_updates_only'        => 'off',
+			'translation_updates_disabled'           => 'off', /* all translation updates disabled */
+			'auto_update_plugins'                    => array(),
+			'auto_update_plugins_patches'            => array(), /* plugin files limited to patch auto-updates. */
+			'blocked_plugins'                        => array(),
+			'skipped_plugin_versions'                => array(),
+			'auto_update_themes'                     => array(),
+			'auto_update_themes_patches'             => array(), /* theme slugs limited to patch auto-updates. */
+			'blocked_themes'                         => array(),
+			'skipped_theme_versions'                 => array(),
+			'auto_update_translations'               => array(),
+			'blocked_translations'                   => array(),
+			'enable_core_emails'                     => true,
+			'core_email_recipients'                  => array(),
+			'clear_logs_days'                        => 0,
+			'slack_webhook_url'                      => '',
+			'slack_enabled'                          => false,
+			'slack_skip_delayed'                     => false,
+			'discord_webhook_url'                    => '',
+			'discord_enabled'                        => false,
+			'discord_skip_delayed'                   => false,
+			'delay_updates'                          => 0,
+			'upgrade_notice_keywords'                => implode(
 				"\n",
 				array(
 					'security',
@@ -95,18 +95,25 @@ class Options {
 					'SSRF',
 				)
 			),
-			'upgrade_notice_keywords_enabled'     => false,
-			'block_untested_updates'              => 'off',
-			'fatal_error_detection'               => true,
-			'fatal_email_recipients'              => array(),
-			'fatal_notify_slack'                  => false,
-			'fatal_notify_discord'                => false,
-			'admin_bar_enabled'                   => false,
-			'admin_bar_show_admin'                => true,
-			'admin_bar_show_frontend'             => true,
-			'automatic_updater_disabled_override' => false,
-			'hidden_features'                     => array(),
-			'default_screen'                      => 'dashboard',
+			'upgrade_notice_keywords_enabled'        => false,
+			'vulnerability_scan_enabled'             => false,
+			'vulnerability_scan_start_time'          => '00:00',
+			'vulnerability_scan_days_list'           => array( 1, 2, 3, 4, 5, 6, 7 ),
+			'vulnerability_scan_alert_emails'        => array(),
+			'vulnerability_scan_notify_slack'        => false,
+			'vulnerability_scan_notify_discord'      => false,
+			'vulnerability_scan_trigger_update_cron' => false,
+			'block_untested_updates'                 => 'off',
+			'fatal_error_detection'                  => true,
+			'fatal_email_recipients'                 => array(),
+			'fatal_notify_slack'                     => false,
+			'fatal_notify_discord'                   => false,
+			'admin_bar_enabled'                      => false,
+			'admin_bar_show_admin'                   => true,
+			'admin_bar_show_frontend'                => true,
+			'automatic_updater_disabled_override'    => false,
+			'hidden_features'                        => array(),
+			'default_screen'                         => 'dashboard',
 		);
 
 		/**
@@ -186,21 +193,73 @@ class Options {
 			 * @param mixed                $options        Incoming options.
 			 * @param bool                 $force          Force reload.
 			 */
-			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
-			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults = $cached_options;
+			$cached_options  = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} elseif ( is_array( $options ) && empty( $key ) ) {
-			$cached_options = Functions::parse_args_r( $options, $cached_options );
-			$cached_options = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
-			$cached_options = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = Functions::parse_args_r( $options, $cached_options );
+			$cached_options  = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults = $cached_options;
+			$cached_options  = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options  = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} elseif ( is_array( $options ) && array_key_exists( $key, $cached_options ) ) {
 			$cached_options[ $key ] = $options;
 			$cached_options         = apply_filters( 'updatebee_options_save_pre', $cached_options, $key, $options, $force );
+			$before_defaults        = $cached_options;
 			$cached_options         = Functions::parse_args_r( $cached_options, self::get_defaults() );
+			$cached_options         = self::replace_list_options( $cached_options, $key, $options, $before_defaults );
 		} else {
 			return null;
 		}
 
 		return self::persist_options( $cached_options );
+	}
+
+	/**
+	 * Put replaced list options back after the defaults merge.
+	 *
+	 * A shorter weekday list would grow back to the default week because
+	 * parse_args_r keeps leftover default indexes. Lists omitted from this
+	 * save keep the values they had before that merge.
+	 *
+	 * @param array<string, mixed>            $cached          Options after the defaults merge.
+	 * @param string                          $key             Key being updated, or empty for a batch.
+	 * @param array<int|string, mixed>|string $options         Incoming options.
+	 * @param array<string, mixed>            $before_defaults Options before the defaults merge.
+	 * @return array<string, mixed> Options with replaced lists.
+	 */
+	private static function replace_list_options( array $cached, string $key, array|string $options, array $before_defaults ): array {
+		$lists = array(
+			'vulnerability_scan_days_list',
+			'vulnerability_scan_alert_emails',
+		);
+		foreach ( $lists as $list_key ) {
+			$replacing_batch = is_array( $options )
+				&& '' === $key
+				&& array_key_exists( $list_key, $options )
+				&& is_array( $options[ $list_key ] );
+			if ( $replacing_batch ) {
+				$cached[ $list_key ] = array_values( $options[ $list_key ] );
+				continue;
+			}
+
+			if ( $key === $list_key && is_array( $options ) ) {
+				if ( array_key_exists( $list_key, $options ) && is_array( $options[ $list_key ] ) ) {
+					$cached[ $list_key ] = array_values( $options[ $list_key ] );
+					continue;
+				}
+
+				$cached[ $list_key ] = array_values( $options );
+				continue;
+			}
+
+			if ( array_key_exists( $list_key, $before_defaults ) ) {
+				$cached[ $list_key ] = $before_defaults[ $list_key ];
+			}
+		}
+
+		return $cached;
 	}
 
 	/**

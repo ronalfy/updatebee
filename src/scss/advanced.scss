@@ -73,6 +73,46 @@
 	overflow-wrap: anywhere;
 }
 
+.updatebee-vulnerability-time {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+
+	label {
+		font-weight: 600;
+	}
+}
+
+.updatebee-vulnerability-next {
+	margin: 0;
+	color: #50575e;
+}
+
+.updatebee-cron-weekdays {
+	margin: 0;
+	padding: 0;
+	border: 0;
+
+	legend {
+		font-weight: 600;
+		margin-bottom: 8px;
+	}
+}
+
+.updatebee-cron-weekdays-grid {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.updatebee-cron-weekday-option {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 400;
+}
+
 .updatebee-advanced-status-badge {
 	display: inline-block;
 	padding: 2px 10px;
@@ -89,11 +129,72 @@
 	color: #008a20;
 }
 
+.updatebee-vulnerability-scan-count {
+	margin: 0 0 12px;
+	font-weight: 600;
+}
+
+.updatebee-vulnerability-scan-recent,
+.updatebee-vulnerability-scan-affected {
+	margin: 16px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.updatebee-vulnerability-scan-recent li+li,
+.updatebee-vulnerability-scan-affected>li+li {
+	margin-top: 8px;
+}
+
+.updatebee-vulnerability-scan-asset {
+	margin: 0;
+
+	span {
+		display: block;
+		color: #646970;
+	}
+}
+
+.updatebee-vulnerability-scan-affected ul {
+	margin: 4px 0 0;
+	padding-left: 18px;
+}
+
+.updatebee-vulnerability-scan-cve,
+.updatebee-vulnerability-scan-unfixed {
+	display: block;
+}
+
+.updatebee-vulnerability-scan-cve {
+	color: #646970;
+}
+
+.updatebee-vulnerability-scan-unfixed,
+.updatebee-vulnerability-scan-error {
+	color: #b32d2e;
+}
+
+.updatebee-vulnerability-scan-failed,
+.updatebee-vulnerability-scan-error {
+	margin: 16px 0 0;
+}
+
+.updatebee-vulnerability-scan-footer {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 16px;
+}
+
 .updatebee-advanced-keywords-drawer-portal,
 .updatebee-advanced-admin-bar-drawer-portal,
 .updatebee-advanced-branding-drawer-portal,
 .updatebee-advanced-hide-features-drawer-portal {
 	--wp-ui-drawer-z-index: 100000;
+}
+
+.updatebee-vulnerability-alert-error {
+	margin: 0;
+	color: #b32d2e;
 }
 
 .updatebee-advanced-keywords-fields {

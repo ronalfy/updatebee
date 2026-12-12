@@ -72,6 +72,13 @@ class OptionsTest extends TestCase {
 		$this->assertSame( 0, $options['delay_updates'] );
 		$this->assertSame( "security\nCSRF\nXSS\nCVE\nSSRF", $options['upgrade_notice_keywords'] );
 		$this->assertFalse( $options['upgrade_notice_keywords_enabled'] );
+		$this->assertFalse( $options['vulnerability_scan_enabled'] );
+		$this->assertSame( '00:00', $options['vulnerability_scan_start_time'] );
+		$this->assertSame( array( 1, 2, 3, 4, 5, 6, 7 ), $options['vulnerability_scan_days_list'] );
+		$this->assertSame( array(), $options['vulnerability_scan_alert_emails'] );
+		$this->assertFalse( $options['vulnerability_scan_notify_slack'] );
+		$this->assertFalse( $options['vulnerability_scan_notify_discord'] );
+		$this->assertFalse( $options['vulnerability_scan_trigger_update_cron'] );
 		$this->assertSame( 'off', $options['block_untested_updates'] );
 		$this->assertTrue( $options['fatal_error_detection'] );
 		$this->assertSame( array(), $options['fatal_email_recipients'] );
@@ -157,6 +164,69 @@ class OptionsTest extends TestCase {
 		$this->assertIsArray( $updated );
 		$this->assertSame( array(), $updated['hidden_features'] );
 		$this->assertSame( array(), $stored['hidden_features'] );
+	}
+
+	/**
+	 * A later save that omits scan lists keeps the stored weekdays and alert emails.
+	 */
+	public function test_update_options_preserves_omitted_scan_lists(): void {
+		$this->stub_option_helpers();
+		$stored = array();
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function () use ( &$stored ) {
+				return $stored;
+			}
+		);
+		MonkeyFunctions\when( 'update_site_option' )->alias(
+			static function ( $key, $value ) use ( &$stored ) {
+				unset( $key );
+				$stored = $value;
+
+				return true;
+			}
+		);
+
+		$saved_lists = Options::update_options(
+			'',
+			array(
+				'vulnerability_scan_days_list'    => array( 2 ),
+				'vulnerability_scan_alert_emails' => array( 'ops@example.com' ),
+			)
+		);
+
+		$this->assertIsArray( $saved_lists );
+		$this->assertSame( array( 2 ), $saved_lists['vulnerability_scan_days_list'] );
+		$this->assertSame( array( 'ops@example.com' ), $saved_lists['vulnerability_scan_alert_emails'] );
+
+		Options::flush_cache();
+
+		$saved_webhook = Options::update_options(
+			'',
+			array(
+				'slack_webhook_url' => 'https://hooks.slack.com/services/T000/B000/XXXX',
+			)
+		);
+
+		$this->assertIsArray( $saved_webhook );
+		$this->assertSame( 'https://hooks.slack.com/services/T000/B000/XXXX', $saved_webhook['slack_webhook_url'] );
+		$this->assertSame( array( 2 ), $saved_webhook['vulnerability_scan_days_list'] );
+		$this->assertSame( array( 'ops@example.com' ), $saved_webhook['vulnerability_scan_alert_emails'] );
+		$this->assertSame( array( 2 ), $stored['vulnerability_scan_days_list'] );
+		$this->assertSame( array( 'ops@example.com' ), $stored['vulnerability_scan_alert_emails'] );
+
+		Options::flush_cache();
+
+		$cleared = Options::update_options(
+			'',
+			array(
+				'vulnerability_scan_days_list' => array(),
+			)
+		);
+
+		$this->assertIsArray( $cleared );
+		$this->assertSame( array(), $cleared['vulnerability_scan_days_list'] );
+		$this->assertSame( array( 'ops@example.com' ), $cleared['vulnerability_scan_alert_emails'] );
+		$this->assertSame( array(), $stored['vulnerability_scan_days_list'] );
 	}
 
 	/**

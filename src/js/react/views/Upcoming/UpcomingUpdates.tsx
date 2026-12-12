@@ -22,7 +22,12 @@ import {
 	useState,
 } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { cancelCircleFilled, published, scheduled } from '@wordpress/icons';
+import {
+	cancelCircleFilled,
+	caution,
+	published,
+	scheduled,
+} from '@wordpress/icons';
 import {
 	Badge,
 	Button,
@@ -71,6 +76,7 @@ type Readiness =
 	| 'no_package'
 	| 'untested'
 	| 'eligible'
+	| 'security'
 	| 'halted';
 
 type HaltState = {
@@ -251,6 +257,8 @@ const readinessLabel = ( readiness: string ): string => {
 	switch ( readiness ) {
 		case 'eligible':
 			return __( 'Ready for next run', 'updatebee' );
+		case 'security':
+			return __( 'Security update', 'updatebee' );
 		case 'waiting':
 			return __( 'Waiting for delay', 'updatebee' );
 		case 'blocked':
@@ -278,6 +286,10 @@ const readinessLabel = ( readiness: string ): string => {
  * @param readiness Readiness bucket from the upcoming payload.
  */
 const statusTone = ( readiness: string ): string => {
+	if ( 'security' === readiness ) {
+		return 'warning';
+	}
+
 	if ( 'eligible' === readiness ) {
 		return 'ready';
 	}
@@ -344,17 +356,21 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 					{ 'eligible' === readiness && (
 						<span aria-hidden="true">{ published }</span>
 					) }
+					{ 'security' === readiness && (
+						<span aria-hidden="true">{ caution }</span>
+					) }
 					{ 'waiting' === readiness && (
 						<span aria-hidden="true">{ scheduled }</span>
 					) }
 					{ label }
 				</span>
 			) }
-			{ 'eligible' === readiness && '' !== installs && (
-				<span className="updatebee-upcoming-schedule-detail">
-					{ installs }
-				</span>
-			) }
+			{ ( 'eligible' === readiness || 'security' === readiness ) &&
+				'' !== installs && (
+					<span className="updatebee-upcoming-schedule-detail">
+						{ installs }
+					</span>
+				) }
 			{ 'waiting' === readiness && '' !== available && (
 				<span className="updatebee-upcoming-schedule-detail">
 					{ sprintf(
@@ -1066,7 +1082,8 @@ const UpcomingUpdates = () => {
 						label: __( 'Halted', 'updatebee' ),
 					},
 				],
-				getValue: ( { item } ) => item.Readiness,
+				getValue: ( { item } ) =>
+					'security' === item.Readiness ? 'eligible' : item.Readiness,
 				render: ( { item } ) => <ScheduleCell item={ item } />,
 			},
 		],

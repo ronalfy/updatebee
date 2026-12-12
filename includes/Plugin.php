@@ -26,6 +26,7 @@ use UpdateBee\Admin\Settings_Transfer;
 use UpdateBee\Cron\Clear_Logs as Clear_Logs_Cron;
 use UpdateBee\Cron\Schedules as Cron_Schedules;
 use UpdateBee\Cron\Updates_Cron;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Emails\Email_Failures;
 use UpdateBee\Emails\Email_Fatals;
 use UpdateBee\Emails\Email_Successes;
@@ -130,6 +131,13 @@ class Plugin {
 	 * @var Clear_Logs_Cron
 	 */
 	private Clear_Logs_Cron $clear_logs_cron;
+
+	/**
+	 * Vulnerability scan cron.
+	 *
+	 * @var Vulnerability_Scan
+	 */
+	private Vulnerability_Scan $vulnerability_scan;
 
 	/**
 	 * Custom cron schedules for email digests.
@@ -360,6 +368,9 @@ class Plugin {
 
 		$this->clear_logs_cron = new Clear_Logs_Cron();
 		$this->clear_logs_cron->run();
+
+		$this->vulnerability_scan = new Vulnerability_Scan();
+		$this->vulnerability_scan->run();
 
 		$this->cron_schedules = new Cron_Schedules();
 		$this->cron_schedules->run();

@@ -37,8 +37,11 @@ use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
 use UpdateBee\Updates\Rollback;
 use UpdateBee\Updates\Skip_Version;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Updates\Upcoming;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\Updates\Vulnerability;
+use UpdateBee\Updates\Vulnerability_Alerts;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Tables\Table_Logs;
@@ -121,6 +124,7 @@ class Ajax {
 
 		// Advanced Ajax actions.
 		add_action( 'wp_ajax_updatebee_save_advanced_settings', array( $this, 'save_advanced_settings' ) );
+		add_action( 'wp_ajax_updatebee_start_vulnerability_scan', array( $this, 'start_vulnerability_scan' ) );
 		add_action( 'wp_ajax_updatebee_reset_options', array( $this, 'reset_options' ) );
 		add_action( 'wp_ajax_updatebee_deactivate_plugin', array( $this, 'deactivate_plugin' ) );
 
@@ -2999,6 +3003,113 @@ class Ajax {
 			);
 		}
 
+		if ( isset( $_POST['vulnerability_scan_enabled'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$scan_enabled = wp_unslash( $_POST['vulnerability_scan_enabled'] );
+			if ( ! is_array( $scan_enabled ) ) {
+				$to_save['vulnerability_scan_enabled'] = Functions::sanitize_rest_boolean( $scan_enabled );
+			}
+		}
+
+		if ( isset( $_POST['vulnerability_scan_start_time'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Clock time is sanitized below.
+			$raw_scan_time = wp_unslash( $_POST['vulnerability_scan_start_time'] );
+			if ( is_array( $raw_scan_time ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Choose a time for the vulnerability scan.', 'updatebee' ),
+					)
+				);
+			}
+
+			$scan_time = Vulnerability::sanitize_start_time( sanitize_text_field( (string) $raw_scan_time ) );
+			if ( null === $scan_time ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Choose a time for the vulnerability scan.', 'updatebee' ),
+					)
+				);
+			}
+			$to_save['vulnerability_scan_start_time'] = $scan_time;
+		}
+
+		if ( isset( $_POST['vulnerability_scan_days_list'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON is decoded and allowlisted below.
+			$raw_scan_days = wp_unslash( $_POST['vulnerability_scan_days_list'] );
+			if ( ! is_string( $raw_scan_days ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Choose the days for the vulnerability scan.', 'updatebee' ),
+					)
+				);
+			}
+
+			$scan_days = json_decode( $raw_scan_days, true );
+			if ( ! is_array( $scan_days ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Choose the days for the vulnerability scan.', 'updatebee' ),
+					)
+				);
+			}
+
+			$to_save['vulnerability_scan_days_list'] = Vulnerability::sanitize_days_list( $scan_days );
+		}
+
+		if ( isset( $_POST['vulnerability_scan_alert_emails'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Addresses are sanitized below.
+			$raw_alert_emails = wp_unslash( $_POST['vulnerability_scan_alert_emails'] );
+			if ( is_array( $raw_alert_emails ) ) {
+				$alert_emails = $raw_alert_emails;
+			} elseif ( is_string( $raw_alert_emails ) ) {
+				$alert_emails = json_decode( $raw_alert_emails, true );
+			} else {
+				$alert_emails = null;
+			}
+
+			if ( ! is_array( $alert_emails ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'Enter a valid email address.', 'updatebee' ),
+					)
+				);
+			}
+
+			$to_save['vulnerability_scan_alert_emails'] = Vulnerability_Alerts::sanitize_emails( $alert_emails );
+		}
+
+		if ( isset( $_POST['vulnerability_scan_notify_slack'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$notify_slack = wp_unslash( $_POST['vulnerability_scan_notify_slack'] );
+			if ( ! is_array( $notify_slack ) ) {
+				$notify_slack = Functions::sanitize_rest_boolean( $notify_slack );
+				if ( $notify_slack && ! Slack_Webhook::is_configured() ) {
+					$notify_slack = false;
+				}
+				$to_save['vulnerability_scan_notify_slack'] = $notify_slack;
+			}
+		}
+
+		if ( isset( $_POST['vulnerability_scan_notify_discord'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$notify_discord = wp_unslash( $_POST['vulnerability_scan_notify_discord'] );
+			if ( ! is_array( $notify_discord ) ) {
+				$notify_discord = Functions::sanitize_rest_boolean( $notify_discord );
+				if ( $notify_discord && ! Discord_Webhook::is_configured() ) {
+					$notify_discord = false;
+				}
+				$to_save['vulnerability_scan_notify_discord'] = $notify_discord;
+			}
+		}
+
+		if ( isset( $_POST['vulnerability_scan_trigger_update_cron'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Boolean is sanitized below.
+			$trigger_update_cron = wp_unslash( $_POST['vulnerability_scan_trigger_update_cron'] );
+			if ( ! is_array( $trigger_update_cron ) ) {
+				$to_save['vulnerability_scan_trigger_update_cron'] = Functions::sanitize_rest_boolean( $trigger_update_cron );
+			}
+		}
+
 		$admin_bar_keys = array(
 			Admin_Bar_Menu::OPTION_ENABLED,
 			Admin_Bar_Menu::OPTION_SHOW_ADMIN,
@@ -3047,11 +3158,34 @@ class Ajax {
 			);
 		}
 
+		$saving_vulnerability_schedule = isset( $to_save['vulnerability_scan_enabled'] )
+			|| isset( $to_save['vulnerability_scan_start_time'] )
+			|| isset( $to_save['vulnerability_scan_days_list'] );
+		$saving_vulnerability          = $saving_vulnerability_schedule
+			|| isset( $to_save['vulnerability_scan_alert_emails'] )
+			|| isset( $to_save['vulnerability_scan_notify_slack'] )
+			|| isset( $to_save['vulnerability_scan_notify_discord'] )
+			|| isset( $to_save['vulnerability_scan_trigger_update_cron'] );
+		if ( $saving_vulnerability_schedule ) {
+			Vulnerability_Scan::reschedule();
+		}
+
 		$saving_admin_bar = isset( $to_save[ Admin_Bar_Menu::OPTION_ENABLED ] )
 			|| isset( $to_save[ Admin_Bar_Menu::OPTION_SHOW_ADMIN ] )
 			|| isset( $to_save[ Admin_Bar_Menu::OPTION_SHOW_FRONTEND ] );
 
 		if (
+			$saving_vulnerability
+			&& ! isset( $to_save['upgrade_notice_keywords'] )
+			&& ! isset( $to_save['upgrade_notice_keywords_enabled'] )
+			&& ! isset( $to_save['delay_updates'] )
+			&& ! isset( $to_save['block_untested_updates'] )
+			&& ! isset( $to_save['slack_webhook_url'] )
+			&& ! isset( $to_save['discord_webhook_url'] )
+			&& ! $saving_admin_bar
+		) {
+			$message = __( 'Vulnerability scan has been saved.', 'updatebee' );
+		} elseif (
 			$saving_admin_bar
 			&& ! isset( $to_save['upgrade_notice_keywords'] )
 			&& ! isset( $to_save['upgrade_notice_keywords_enabled'] )
@@ -3117,6 +3251,17 @@ class Ajax {
 			$response['default_screen'] = $to_save['default_screen'];
 		}
 
+		if ( $saving_vulnerability ) {
+			$response['vulnerability_scan_enabled']             = (bool) Options::get_options( 'vulnerability_scan_enabled' );
+			$response['vulnerability_scan_start_time']          = Vulnerability::start_time();
+			$response['vulnerability_scan_days_list']           = Vulnerability::days_list();
+			$response['vulnerability_scan_next']                = Vulnerability_Scan::next_label();
+			$response['vulnerability_scan_alert_emails']        = Vulnerability_Alerts::recipients();
+			$response['vulnerability_scan_notify_slack']        = (bool) Options::get_options( 'vulnerability_scan_notify_slack' );
+			$response['vulnerability_scan_notify_discord']      = (bool) Options::get_options( 'vulnerability_scan_notify_discord' );
+			$response['vulnerability_scan_trigger_update_cron'] = (bool) Options::get_options( 'vulnerability_scan_trigger_update_cron' );
+		}
+
 		foreach ( $admin_bar_keys as $admin_bar_key ) {
 			if ( isset( $to_save[ $admin_bar_key ] ) ) {
 				$response[ $admin_bar_key ] = (bool) $to_save[ $admin_bar_key ];
@@ -3124,6 +3269,62 @@ class Ajax {
 		}
 
 		wp_send_json_success( $response );
+	}
+
+	/**
+	 * Step a Scan now pass and return its progress.
+	 *
+	 * `begin` rebuilds the queue. `next` checks five slugs. `release` hands
+	 * an unfinished queue back to the one-minute follow-up.
+	 */
+	public function start_vulnerability_scan(): void {
+		if ( ! Functions::can_access_options() ) {
+			wp_send_json_error();
+		}
+
+		check_ajax_referer( 'updatebee-start-vulnerability-scan', 'nonce' );
+
+		if ( ! Vulnerability::is_enabled() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Turn the vulnerability scan on before scanning.', 'updatebee' ),
+				)
+			);
+		}
+
+		$step = isset( $_POST['step'] ) ? sanitize_key( wp_unslash( $_POST['step'] ) ) : 'begin';
+		if ( 'release' === $step ) {
+			Vulnerability_Scan::release_manual_scan();
+			wp_send_json_success(
+				array(
+					'released' => true,
+				)
+			);
+		}
+
+		if ( 'next' === $step ) {
+			self::send_vulnerability_progress( Vulnerability_Scan::scan_next() );
+			return;
+		}
+
+		self::send_vulnerability_progress( Vulnerability_Scan::begin_manual_scan() );
+	}
+
+	/**
+	 * Return Scan now progress, or an error when another pass holds the queue.
+	 *
+	 * @param array<string, mixed> $progress Progress or busy payload.
+	 */
+	private static function send_vulnerability_progress( array $progress ): void {
+		if ( isset( $progress['busy'] ) && $progress['busy'] ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'A vulnerability scan is already running.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success( $progress );
 	}
 
 	/**

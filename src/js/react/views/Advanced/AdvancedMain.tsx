@@ -16,6 +16,7 @@ import AdvancedReset, { type ResetItem } from './AdvancedReset';
 import BrandingDrawer from './BrandingDrawer';
 import HideFeaturesDrawer from './HideFeaturesDrawer';
 import UpgradeNoticeKeywordsDrawer from './UpgradeNoticeKeywordsDrawer';
+import VulnerabilityScanDrawer from './VulnerabilityScanDrawer';
 
 type AdvancedMessagePayload = {
 	message?: string;
@@ -45,6 +46,26 @@ const normalizeDays = ( value: unknown ): number => {
 	return 0;
 };
 
+/**
+ * Whether a saved Slack URL can post.
+ *
+ * Matches Slack_Webhook::is_configured(): HTTPS only. esc_url_raw() can store other strings.
+ *
+ * @param value Saved webhook URL.
+ * @return True when the URL is a non-empty HTTPS URL.
+ */
+const isHttpsWebhookUrl = ( value: string ): boolean => {
+	if ( ! value.startsWith( 'https://' ) ) {
+		return false;
+	}
+
+	try {
+		return 'https:' === new URL( value ).protocol;
+	} catch {
+		return false;
+	}
+};
+
 const AdvancedMain = () => {
 	useEnableWpCompatOverlaySlot();
 	const [ delayUpdates, setDelayUpdates ] = useState(
@@ -56,6 +77,8 @@ const AdvancedMain = () => {
 	const [ isSaving, setIsSaving ] = useState( false );
 	const [ isSavingUntested, setIsSavingUntested ] = useState( false );
 	const [ isSavingKeywords, setIsSavingKeywords ] = useState( false );
+	const [ isSavingVulnerability, setIsSavingVulnerability ] =
+		useState( false );
 	const [ isSavingAdminBar, setIsSavingAdminBar ] = useState( false );
 	const [ isSavingBranding, setIsSavingBranding ] = useState( false );
 	const [ isSavingSlack, setIsSavingSlack ] = useState( false );
@@ -78,6 +101,12 @@ const AdvancedMain = () => {
 			? updatebeeAdvanced.discordWebhookUrl
 			: ''
 	);
+	const [ slackWebhookConfigured, setSlackWebhookConfigured ] = useState(
+		Boolean( updatebeeAdvanced.slackWebhookConfigured )
+	);
+	const [ discordWebhookConfigured, setDiscordWebhookConfigured ] = useState(
+		Boolean( updatebeeAdvanced.discordWebhookConfigured )
+	);
 	const hiddenFeatures = Array.isArray( updatebeeAdvanced.hiddenFeatures )
 		? updatebeeAdvanced.hiddenFeatures
 		: [];
@@ -90,6 +119,7 @@ const AdvancedMain = () => {
 		isSaving ||
 		isSavingUntested ||
 		isSavingKeywords ||
+		isSavingVulnerability ||
 		isSavingAdminBar ||
 		isSavingBranding ||
 		isSavingSlack ||
@@ -224,11 +254,12 @@ const AdvancedMain = () => {
 		)
 			.then( ( response ) => {
 				const payload = response.data.data;
-				setSlackWebhookUrl(
+				const savedUrl =
 					'string' === typeof payload.slack_webhook_url
 						? payload.slack_webhook_url
-						: slackWebhookUrl.trim()
-				);
+						: slackWebhookUrl.trim();
+				setSlackWebhookUrl( savedUrl );
+				setSlackWebhookConfigured( isHttpsWebhookUrl( savedUrl ) );
 				showSnackbar(
 					payload.message ||
 						__( 'Slack webhook has been saved.', 'updatebee' ),
@@ -265,11 +296,12 @@ const AdvancedMain = () => {
 		)
 			.then( ( response ) => {
 				const payload = response.data.data;
-				setDiscordWebhookUrl(
+				const savedUrl =
 					'string' === typeof payload.discord_webhook_url
 						? payload.discord_webhook_url
-						: discordWebhookUrl.trim()
-				);
+						: discordWebhookUrl.trim();
+				setDiscordWebhookUrl( savedUrl );
+				setDiscordWebhookConfigured( '' !== savedUrl );
 				showSnackbar(
 					payload.message ||
 						__( 'Discord webhook has been saved.', 'updatebee' ),
@@ -460,6 +492,7 @@ const AdvancedMain = () => {
 						isSaving ||
 						isSavingUntested ||
 						isSavingKeywords ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingAdminBar ||
@@ -624,6 +657,7 @@ const AdvancedMain = () => {
 					disabled={
 						isSaving ||
 						isSavingUntested ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingFeatures ||
@@ -636,11 +670,31 @@ const AdvancedMain = () => {
 					onSnackbar={ showSnackbar }
 				/>
 
+				<VulnerabilityScanDrawer
+					disabled={
+						isSaving ||
+						isSavingUntested ||
+						isSavingKeywords ||
+						isSavingSlack ||
+						isSavingDiscord ||
+						isSavingFeatures ||
+						isSavingAdminBar ||
+						isSavingBranding ||
+						isResetting ||
+						isDeactivating
+					}
+					slackWebhookConfigured={ slackWebhookConfigured }
+					discordWebhookConfigured={ discordWebhookConfigured }
+					onSavingChange={ setIsSavingVulnerability }
+					onSnackbar={ showSnackbar }
+				/>
+
 				<AdminBarMenuDrawer
 					disabled={
 						isSaving ||
 						isSavingUntested ||
 						isSavingKeywords ||
+						isSavingVulnerability ||
 						isSavingSlack ||
 						isSavingDiscord ||
 						isSavingFeatures ||
@@ -658,6 +712,7 @@ const AdvancedMain = () => {
 							isSaving ||
 							isSavingUntested ||
 							isSavingKeywords ||
+							isSavingVulnerability ||
 							isSavingAdminBar ||
 							isSavingSlack ||
 							isSavingDiscord ||

@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Branding;
 use UpdateBee\Cron\Schedules;
 use UpdateBee\Cron\Updates_Cron;
+use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Emails\Email_Failures;
 use UpdateBee\Emails\Email_Successes;
 use UpdateBee\Emails\Email_Updates_Available;
@@ -23,6 +24,7 @@ use UpdateBee\Options;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
+use UpdateBee\Updates\Vulnerability;
 
 /**
  * JSON settings transfer. The Slack webhook is never exported or overwritten.
@@ -421,6 +423,13 @@ class Settings_Transfer {
 			}
 		}
 
+		if ( isset( $document['options'] ) && is_array( $document['options'] ) ) {
+			$scan_keys = array( 'vulnerability_scan_enabled', 'vulnerability_scan_start_time', 'vulnerability_scan_days_list' );
+			if ( array() !== array_intersect( $scan_keys, array_keys( $document['options'] ) ) ) {
+				Vulnerability_Scan::reschedule();
+			}
+		}
+
 		return true;
 	}
 
@@ -711,6 +720,10 @@ class Settings_Transfer {
 				return self::parse_bool( $value );
 			case 'days':
 				return self::parse_int( $value, 0, self::MAX_DAYS );
+			case 'clock_time':
+				return self::parse_clock_time( $value );
+			case 'day_list':
+				return self::parse_day_list( $value );
 			case 'keywords':
 				return self::parse_keywords( $value );
 			case 'text':
@@ -1065,58 +1078,65 @@ class Settings_Transfer {
 	 */
 	private static function option_types(): array {
 		return array(
-			'major_auto_updates'               => 'on_off',
-			'minor_auto_updates'               => 'on_off',
-			'plugin_auto_updates'              => 'on_off',
-			'plugin_auto_updates_custom'       => 'on_off',
-			'plugin_manual_updates_only'       => 'on_off',
-			'plugin_auto_updates_patches_only' => 'on_off',
-			'plugin_updates_disabled'          => 'on_off',
-			'theme_auto_updates'               => 'on_off',
-			'theme_auto_updates_custom'        => 'on_off',
-			'theme_manual_updates_only'        => 'on_off',
-			'theme_auto_updates_patches_only'  => 'on_off',
-			'theme_updates_disabled'           => 'on_off',
-			'translation_auto_updates'         => 'on_off',
-			'translation_auto_updates_custom'  => 'on_off',
-			'translation_manual_updates_only'  => 'on_off',
-			'translation_updates_disabled'     => 'on_off',
-			'auto_update_plugins'              => 'plugin_list',
-			'auto_update_plugins_patches'      => 'plugin_list',
-			'blocked_plugins'                  => 'plugin_list',
-			'skipped_plugin_versions'          => 'plugin_version_map',
-			'auto_update_themes'               => 'theme_list',
-			'auto_update_themes_patches'       => 'theme_list',
-			'blocked_themes'                   => 'theme_list',
-			'skipped_theme_versions'           => 'theme_version_map',
-			'auto_update_translations'         => 'translation_list',
-			'blocked_translations'             => 'translation_list',
-			'hidden_features'                  => 'feature_list',
-			'default_screen'                   => 'default_screen',
-			'enable_core_emails'               => 'bool',
-			'core_email_recipients'            => 'email_list',
-			'clear_logs_days'                  => 'days',
-			'slack_enabled'                    => 'bool',
-			'slack_skip_delayed'               => 'bool',
-			'discord_enabled'                  => 'bool',
-			'discord_skip_delayed'             => 'bool',
-			'delay_updates'                    => 'days',
-			'upgrade_notice_keywords'          => 'keywords',
-			'upgrade_notice_keywords_enabled'  => 'bool',
-			'block_untested_updates'           => 'on_off',
-			'fatal_error_detection'            => 'bool',
-			'fatal_email_recipients'           => 'email_list',
-			'fatal_notify_slack'               => 'bool',
-			'fatal_notify_discord'             => 'bool',
-			'branding_name'                    => 'text',
-			'branding_description'             => 'description',
-			'branding_author'                  => 'text',
-			'branding_url'                     => 'url',
-			'branding_hide_license_tab'        => 'bool',
-			'branding_hide_header_links'       => 'bool',
-			'admin_bar_enabled'                => 'bool',
-			'admin_bar_show_admin'             => 'bool',
-			'admin_bar_show_frontend'          => 'bool',
+			'major_auto_updates'                     => 'on_off',
+			'minor_auto_updates'                     => 'on_off',
+			'plugin_auto_updates'                    => 'on_off',
+			'plugin_auto_updates_custom'             => 'on_off',
+			'plugin_manual_updates_only'             => 'on_off',
+			'plugin_auto_updates_patches_only'       => 'on_off',
+			'plugin_updates_disabled'                => 'on_off',
+			'theme_auto_updates'                     => 'on_off',
+			'theme_auto_updates_custom'              => 'on_off',
+			'theme_manual_updates_only'              => 'on_off',
+			'theme_auto_updates_patches_only'        => 'on_off',
+			'theme_updates_disabled'                 => 'on_off',
+			'translation_auto_updates'               => 'on_off',
+			'translation_auto_updates_custom'        => 'on_off',
+			'translation_manual_updates_only'        => 'on_off',
+			'translation_updates_disabled'           => 'on_off',
+			'auto_update_plugins'                    => 'plugin_list',
+			'auto_update_plugins_patches'            => 'plugin_list',
+			'blocked_plugins'                        => 'plugin_list',
+			'skipped_plugin_versions'                => 'plugin_version_map',
+			'auto_update_themes'                     => 'theme_list',
+			'auto_update_themes_patches'             => 'theme_list',
+			'blocked_themes'                         => 'theme_list',
+			'skipped_theme_versions'                 => 'theme_version_map',
+			'auto_update_translations'               => 'translation_list',
+			'blocked_translations'                   => 'translation_list',
+			'hidden_features'                        => 'feature_list',
+			'default_screen'                         => 'default_screen',
+			'enable_core_emails'                     => 'bool',
+			'core_email_recipients'                  => 'email_list',
+			'clear_logs_days'                        => 'days',
+			'slack_enabled'                          => 'bool',
+			'slack_skip_delayed'                     => 'bool',
+			'discord_enabled'                        => 'bool',
+			'discord_skip_delayed'                   => 'bool',
+			'delay_updates'                          => 'days',
+			'upgrade_notice_keywords'                => 'keywords',
+			'upgrade_notice_keywords_enabled'        => 'bool',
+			'vulnerability_scan_enabled'             => 'bool',
+			'vulnerability_scan_start_time'          => 'clock_time',
+			'vulnerability_scan_days_list'           => 'day_list',
+			'vulnerability_scan_alert_emails'        => 'email_list',
+			'vulnerability_scan_notify_slack'        => 'bool',
+			'vulnerability_scan_notify_discord'      => 'bool',
+			'vulnerability_scan_trigger_update_cron' => 'bool',
+			'block_untested_updates'                 => 'on_off',
+			'fatal_error_detection'                  => 'bool',
+			'fatal_email_recipients'                 => 'email_list',
+			'fatal_notify_slack'                     => 'bool',
+			'fatal_notify_discord'                   => 'bool',
+			'branding_name'                          => 'text',
+			'branding_description'                   => 'description',
+			'branding_author'                        => 'text',
+			'branding_url'                           => 'url',
+			'branding_hide_license_tab'              => 'bool',
+			'branding_hide_header_links'             => 'bool',
+			'admin_bar_enabled'                      => 'bool',
+			'admin_bar_show_admin'                   => 'bool',
+			'admin_bar_show_frontend'                => 'bool',
 		);
 	}
 
@@ -1243,6 +1263,44 @@ class Settings_Transfer {
 		}
 
 		return $value;
+	}
+
+	/**
+	 * Validate a site-timezone clock time.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string|\WP_Error Time as HH:MM.
+	 */
+	private static function parse_clock_time( $value ) {
+		if ( ! is_string( $value ) ) {
+			return self::rejected();
+		}
+
+		$time = Vulnerability::sanitize_start_time( $value );
+		if ( null === $time ) {
+			return self::rejected();
+		}
+
+		return $time;
+	}
+
+	/**
+	 * Validate weekday numbers from 1 (Sunday) through 7 (Saturday).
+	 *
+	 * @param mixed $value Raw value.
+	 * @return int[]|\WP_Error Selected days.
+	 */
+	private static function parse_day_list( $value ) {
+		if ( ! is_array( $value ) ) {
+			return self::rejected();
+		}
+
+		$days = Vulnerability::sanitize_days_list( $value );
+		if ( count( $days ) !== count( $value ) ) {
+			return self::rejected();
+		}
+
+		return $days;
 	}
 
 	/**
