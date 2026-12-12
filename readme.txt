@@ -3,7 +3,7 @@ Contributors: ronalfy
 Tags: updates, automatic updates, plugins, themes, cron
 Requires at least: 7.0
 Tested up to: 7.2
-Stable tag: 1.5.5
+Stable tag: 1.6.0
 Requires PHP: 8.2
 License: GPL v3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -144,6 +144,13 @@ If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.o
 
 == Changelog ==
 
+= 1.6.0 =
+
+* Added a scheduled vulnerability scan for installed plugins and themes. Choose the days and start time, or run Scan now from Advanced.
+* A scan reports items with a known vulnerability, including ones that do not yet have a fixed release.
+* Email, Slack, and Discord alerts can be sent when a vulnerable item is found. Slack and Discord use webhooks already saved in settings.
+* A found security update can queue the matching update check so that update can run on the existing schedule.
+
 = 1.5.5 =
 
 * Added policy import and export so update rules can be copied to another site. Notification settings, branding, notes, and one-off version skips stay on each site.
@@ -151,12 +158,5 @@ If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.o
 * Added a temporary halt that pauses plugin, theme, translation, and core installs until a chosen time. Saved update settings stay in place and apply again when that time passes.
 * Upcoming updates show when installs are halted and can turn them back on.
 * Fixed a schedule save that could leave the previous cron event unset. A failed save restores the earlier schedule, including during a settings import.
-
-= 1.5.0 =
-
-* Added before-and-after URL checks that run with an update and record the result.
-* URL check notices can be sent when a check succeeds or fails.
-* Page checks handle gzip, deflate, and Brotli responses.
-* Fixed update runs left locked when the updater was interrupted.
 
 Please view the Changelog at: https://updatebee.com/changelog/
