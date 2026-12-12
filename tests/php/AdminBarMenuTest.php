@@ -225,4 +225,118 @@ class AdminBarMenuTest extends TestCase {
 		$this->assertStringNotContainsString( 'affinity', $title );
 		$this->assertSame( 1, substr_count( $title, '%' ) );
 	}
+
+	/**
+	 * Upcoming sits directly under Settings when Settings is the default screen.
+	 */
+	public function test_upcoming_is_second_when_settings_is_the_default_screen(): void {
+		$this->stub_menu_items(
+			array(
+				'default_screen' => 'dashboard',
+			)
+		);
+
+		$items = Admin_Bar_Menu::get_menu_items();
+
+		$this->assertSame(
+			array(
+				'updatebee-settings',
+				'updatebee-upcoming',
+				'updatebee-plugins',
+				'updatebee-themes',
+				'updatebee-logs',
+				'updatebee-tools',
+				'updatebee-emails',
+				'updatebee-advanced',
+			),
+			array_column( $items, 'id' )
+		);
+		$this->assertSame( 'Upcoming', $items[1]['title'] );
+		$this->assertSame( 'updatebee', $items[1]['parent'] );
+		$this->assertSame(
+			'https://example.com/wp-admin/tools.php?page=updatebee&tab=upcoming',
+			$items[1]['href']
+		);
+	}
+
+	/**
+	 * Upcoming is the first toolbar link when it is the default screen.
+	 */
+	public function test_upcoming_is_first_when_it_is_the_default_screen(): void {
+		$this->stub_menu_items(
+			array(
+				'default_screen' => 'upcoming',
+			)
+		);
+
+		$items = Admin_Bar_Menu::get_menu_items();
+
+		$this->assertSame( 'updatebee-upcoming', $items[0]['id'] );
+		$this->assertSame( 'Upcoming', $items[0]['title'] );
+		$this->assertSame( 'updatebee-settings', $items[1]['id'] );
+		$this->assertSame(
+			'https://example.com/wp-admin/tools.php?page=updatebee&tab=upcoming',
+			$items[0]['href']
+		);
+	}
+
+	/**
+	 * Hide Features removes Upcoming from the toolbar.
+	 */
+	public function test_upcoming_is_omitted_when_hidden(): void {
+		$this->stub_menu_items(
+			array(
+				'default_screen'  => 'dashboard',
+				'hidden_features' => array( 'upcoming' ),
+			)
+		);
+
+		$items = Admin_Bar_Menu::get_menu_items();
+
+		$this->assertNotContains( 'updatebee-upcoming', array_column( $items, 'id' ) );
+		$this->assertSame( 'updatebee-settings', $items[0]['id'] );
+	}
+
+	/**
+	 * A hidden Settings screen stays out of the menu while Upcoming leads.
+	 */
+	public function test_settings_is_omitted_when_upcoming_is_the_default_screen(): void {
+		$this->stub_menu_items(
+			array(
+				'default_screen'  => 'upcoming',
+				'hidden_features' => array( 'settings' ),
+			)
+		);
+
+		$items = Admin_Bar_Menu::get_menu_items();
+		$ids   = array_column( $items, 'id' );
+
+		$this->assertSame( 'updatebee-upcoming', $ids[0] );
+		$this->assertNotContains( 'updatebee-settings', $ids );
+	}
+
+	/**
+	 * Stub option storage and the URL helpers used by toolbar links.
+	 *
+	 * @param array<string, mixed> $stored Stored option overrides.
+	 */
+	private function stub_menu_items( array $stored ): void {
+		$this->stub_visibility( $stored, true );
+		MonkeyFunctions\when( 'sanitize_key' )->alias(
+			static function ( $key ) {
+				return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+			}
+		);
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'admin_url' )->alias(
+			static function ( $path ) {
+				return 'https://example.com/wp-admin/' . ltrim( (string) $path, '/' );
+			}
+		);
+		MonkeyFunctions\when( 'add_query_arg' )->alias(
+			static function ( $args, $url ) {
+				return $url . '&' . http_build_query( (array) $args );
+			}
+		);
+	}
 }
