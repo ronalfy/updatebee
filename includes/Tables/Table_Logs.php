@@ -314,6 +314,8 @@ class Table_Logs extends Tables {
 			}
 		}
 
+		self::append_contains_filters( $where, $values, $filters );
+
 		$batch_id = '';
 		if ( isset( $args['batch_id'] ) && is_string( $args['batch_id'] ) && '' !== $args['batch_id'] ) {
 			$sanitized = self::sanitize_batch_id( $args['batch_id'] );
@@ -359,6 +361,59 @@ class Table_Logs extends Tables {
 			'logs'  => $results,
 			'total' => $total,
 		);
+	}
+
+	/**
+	 * Match name, user, and version filters as case-insensitive substrings.
+	 *
+	 * Name matches the item name or slug. User matches the account nicename or
+	 * display name, because the table stores a user ID and the screen shows a name.
+	 *
+	 * @param array<int, string>   $where   WHERE fragments.
+	 * @param array<int, mixed>    $values  Prepared values.
+	 * @param array<string, mixed> $filters Request filters keyed by column.
+	 */
+	private static function append_contains_filters( array &$where, array &$values, array $filters ): void {
+		global $wpdb;
+
+		$text_columns = array(
+			'name'         => array( 'name', 'slug' ),
+			'from_version' => array( 'from_version' ),
+			'to_version'   => array( 'to_version' ),
+		);
+
+		foreach ( $text_columns as $filter_key => $columns ) {
+			if ( ! isset( $filters[ $filter_key ] ) || ! is_string( $filters[ $filter_key ] ) ) {
+				continue;
+			}
+
+			$term = trim( $filters[ $filter_key ] );
+			if ( '' === $term ) {
+				continue;
+			}
+
+			$like  = '%' . $wpdb->esc_like( $term ) . '%';
+			$parts = array();
+			foreach ( $columns as $column ) {
+				$parts[]  = "{$column} LIKE %s";
+				$values[] = $like;
+			}
+			$where[] = '(' . implode( ' OR ', $parts ) . ')';
+		}
+
+		if ( ! isset( $filters['user_id'] ) || ! is_string( $filters['user_id'] ) ) {
+			return;
+		}
+
+		$term = trim( $filters['user_id'] );
+		if ( '' === $term || ! isset( $wpdb->users ) || ! is_string( $wpdb->users ) || '' === $wpdb->users ) {
+			return;
+		}
+
+		$like     = '%' . $wpdb->esc_like( $term ) . '%';
+		$where[]  = "user_id IN ( SELECT ID FROM {$wpdb->users} WHERE user_nicename LIKE %s OR display_name LIKE %s )";
+		$values[] = $like;
+		$values[] = $like;
 	}
 
 	/**
