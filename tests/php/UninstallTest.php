@@ -115,7 +115,12 @@ class UninstallTest extends TestCase {
 		$this->assertStringContainsString( 'wp_updatebee_logs', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_url_checks', implode( ' ', $queries ) );
 		$this->assertStringContainsString( 'wp_updatebee_url_check_results', implode( ' ', $queries ) );
-		$this->assertSame( array( Delay_Notice::META_KEY ), $deleted_user_meta );
+		$this->assertSame(
+			array(
+				array( 'user', 0, Delay_Notice::META_KEY, '', true ),
+			),
+			$deleted_user_meta
+		);
 	}
 
 	/**
@@ -261,7 +266,7 @@ class UninstallTest extends TestCase {
 	 * @param array<int, string> $deleted_site_meta  Option keys passed to delete_site_option.
 	 * @param array<int, string> $cleared_hooks      Hooks passed to wp_clear_scheduled_hook.
 	 * @param array<int, string> $deleted_transients Transient names passed to delete_site_transient.
-	 * @param array<int, string> $deleted_user_meta  Meta keys passed to delete_metadata.
+	 * @param array<int, array>  $deleted_user_meta  Arguments passed to delete_metadata.
 	 */
 	private function stub_cleanup_functions( array &$deleted_options, array &$deleted_site_meta, array &$cleared_hooks, array &$deleted_transients, array &$deleted_user_meta ): void {
 		MonkeyFunctions\when( 'delete_option' )->alias(
@@ -289,12 +294,14 @@ class UninstallTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'delete_metadata' )->alias(
-			static function ( $meta_type, $object_id, $meta_key ) use ( &$deleted_user_meta ) {
-				unset( $object_id );
-
-				if ( 'user' === $meta_type ) {
-					$deleted_user_meta[] = (string) $meta_key;
-				}
+			static function ( $meta_type, $object_id, $meta_key, $meta_value = '', $delete_all = false ) use ( &$deleted_user_meta ) {
+				$deleted_user_meta[] = array(
+					(string) $meta_type,
+					(int) $object_id,
+					(string) $meta_key,
+					(string) $meta_value,
+					(bool) $delete_all,
+				);
 
 				return true;
 			}
