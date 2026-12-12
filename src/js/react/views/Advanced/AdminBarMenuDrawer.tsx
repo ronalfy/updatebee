@@ -202,7 +202,7 @@ const AdminBarMenuDrawer = ( props: AdminBarMenuDrawerProps ) => {
 				<Card.Content className="updatebee-advanced-card-content">
 					<p className="updatebee-advanced-card-description">
 						{ __(
-							'Add a toolbar menu with shortcuts to Settings, Plugins, Themes, Logs, Tools, Emails, and Advanced.',
+							'Add a toolbar menu with shortcuts to Settings, Upcoming, Plugins, Themes, Logs, Tools, Emails, and Advanced.',
 							'updatebee'
 						) }
 					</p>

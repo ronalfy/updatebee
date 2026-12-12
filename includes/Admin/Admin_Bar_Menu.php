@@ -146,6 +146,19 @@ class Admin_Bar_Menu {
 			),
 		);
 
+		// First when Upcoming is the default screen, otherwise directly under Settings.
+		// Hidden tabs are skipped below.
+		$upcoming = array(
+			'id'    => 'updatebee-upcoming',
+			'tab'   => 'upcoming',
+			'title' => _x( 'Upcoming', 'Tab label as Upcoming', 'updatebee' ),
+		);
+		if ( 'upcoming' === Feature_Visibility::get_default_tab() ) {
+			array_unshift( $items, $upcoming );
+		} else {
+			array_splice( $items, 1, 0, array( $upcoming ) );
+		}
+
 		$nodes = array();
 		foreach ( $items as $item ) {
 			if ( Feature_Visibility::is_tab_hidden( $item['tab'] ) ) {
