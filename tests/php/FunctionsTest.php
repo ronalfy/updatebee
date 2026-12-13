@@ -8,6 +8,8 @@
 namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use ReflectionClass;
 use UpdateBee\Functions;
 use UpdateBee\Options;
@@ -312,6 +314,14 @@ class FunctionsTest extends TestCase {
 
 		$calls    = array();
 		$callback = null;
+		$saved    = null;
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->alias(
+			static function ( $key, $value, $expiration ) use ( &$saved ) {
+				$saved = array( $key, $value, $expiration );
+				return true;
+			}
+		);
 		MonkeyFunctions\when( 'add_filter' )->alias(
 			static function ( $hook, $filter_callback ) use ( &$callback ) {
 				if ( 'http_request_args' === $hook ) {
@@ -379,6 +389,9 @@ class FunctionsTest extends TestCase {
 		$this->assertIsCallable( $callback );
 		$directory = $callback( array( 'timeout' => 3 ), 'https://api.wordpress.org/plugins/update-check/1.1/' );
 		$this->assertSame( 30, $directory['timeout'] );
+		$this->assertSame( 'updatebee_directory_list_retry', $saved[0] );
+		$this->assertIsInt( $saved[1] );
+		$this->assertSame( 15 * MINUTE_IN_SECONDS, $saved[2] );
 	}
 
 	/**
@@ -388,6 +401,12 @@ class FunctionsTest extends TestCase {
 		$this->reset_directory_list_check();
 
 		$calls = 0;
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->alias(
+			static function () {
+				throw new \RuntimeException( 'A finished list must not start a retry wait.' );
+			}
+		);
 		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
 			static function () use ( &$calls ) {
@@ -430,6 +449,91 @@ class FunctionsTest extends TestCase {
 
 		Functions::ensure_directory_update_lists();
 		$this->assertSame( 0, $calls );
+	}
+
+	/**
+	 * A stored retry time keeps the next admin request from checking WordPress.org again.
+	 */
+	public function test_ensure_directory_update_lists_waits_after_a_failed_check(): void {
+		$this->reset_directory_list_check();
+		$this->stub_unfinished_directory_lists();
+
+		$calls = array();
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				return 'updatebee_directory_list_retry' === $key ? time() : false;
+			}
+		);
+		MonkeyFunctions\when( 'set_site_transient' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'version';
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'plugins';
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'themes';
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame( array(), $calls );
+	}
+
+	/**
+	 * Cron retries an unfinished list even while the admin retry wait is still stored.
+	 */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_ensure_directory_update_lists_retries_from_cron_during_the_wait(): void {
+		if ( ! defined( 'DOING_CRON' ) ) {
+			define( 'DOING_CRON', true );
+		}
+
+		$this->reset_directory_list_check();
+		$this->stub_unfinished_directory_lists();
+
+		$calls = array();
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				return 'updatebee_directory_list_retry' === $key ? time() : false;
+			}
+		);
+		MonkeyFunctions\when( 'set_site_transient' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'version', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'plugins', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'themes', func_get_args() );
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame(
+			array(
+				array( 'version', array( array(), true ) ),
+				array( 'plugins', array( array( 'updatebee' => 1 ) ) ),
+				array( 'themes', array( array( 'updatebee' => 1 ) ) ),
+			),
+			$calls
+		);
 	}
 
 	/**
@@ -633,6 +737,34 @@ class FunctionsTest extends TestCase {
 						'no_update' => array(
 							'item' => (object) array( 'new_version' => '1.0' ),
 						),
+					);
+				}
+
+				return false;
+			}
+		);
+	}
+
+	/**
+	 * Stored plugin and theme lists that checked something and received no offers.
+	 */
+	private function stub_unfinished_directory_lists(): void {
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+						'response'  => array(),
+						'no_update' => array(),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array(),
+						'response'  => array(),
+						'no_update' => array(),
 					);
 				}
 

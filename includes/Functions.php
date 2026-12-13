@@ -27,6 +27,11 @@ class Functions {
 	public const SKIP_REASON_VERSION = 'updatebee-reason:version';
 
 	/**
+	 * Site transient that delays another admin repair after a failed directory check.
+	 */
+	private const DIRECTORY_LIST_RETRY_TRANSIENT = 'updatebee_directory_list_retry';
+
+	/**
 	 * Whether this request already ran a repair check for an unfinished directory list.
 	 *
 	 * @var bool
@@ -682,12 +687,18 @@ class Functions {
 	 * list and, if the directory request times out or returns a non-JSON body, keeps
 	 * that list with last_checked set and no offers. Dashboard → Updates and UpdateBee
 	 * both read it, so the check runs once before those screens render. The current
-	 * lists stay in place until a response replaces them.
+	 * lists stay in place until a response replaces them. A check that is still
+	 * unfinished waits 15 minutes before another admin request tries again. Cron
+	 * can retry during that wait.
 	 *
 	 * @since 1.6.1
 	 */
 	public static function ensure_directory_update_lists(): void {
 		if ( self::$directory_lists_checked || self::directory_update_lists_stored() ) {
+			return;
+		}
+
+		if ( ! wp_doing_cron() && false !== get_site_transient( self::DIRECTORY_LIST_RETRY_TRANSIENT ) ) {
 			return;
 		}
 
@@ -710,6 +721,10 @@ class Functions {
 			}
 		);
 		remove_filter( 'http_request_args', $extend_timeout, 10 );
+
+		if ( ! self::directory_update_lists_stored() ) {
+			set_site_transient( self::DIRECTORY_LIST_RETRY_TRANSIENT, time(), 15 * MINUTE_IN_SECONDS );
+		}
 	}
 
 	/**
