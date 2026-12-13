@@ -821,9 +821,12 @@ class Functions {
 	 * response or no_update is a failed body, not a site with nothing to update.
 	 * An empty checked list is finished: the site has no plugins or themes.
 	 * With an external object cache, a cache miss is an empty list. The site
-	 * option is only the store when that cache is off.
+	 * option is only the store when that cache is off. The result changes when
+	 * a directory check writes those lists back.
 	 *
 	 * @since 1.3.10
+	 *
+	 * @phpstan-impure
 	 *
 	 * @return bool True when both lists are finished directory payloads.
 	 */
