@@ -264,7 +264,10 @@ class FunctionsTest extends TestCase {
 				if ( 'update_plugins' === $key || 'update_themes' === $key ) {
 					return (object) array(
 						'checked'   => array( 'item' => '1.0' ),
-						'no_update' => array(),
+						'response'  => array(),
+						'no_update' => array(
+							'item' => (object) array( 'new_version' => '1.0' ),
+						),
 					);
 				}
 
@@ -299,6 +302,173 @@ class FunctionsTest extends TestCase {
 
 		$this->assertFalse( Functions::refresh_update_lists() );
 		$this->assertSame( 0, $option_reads );
+	}
+
+	/**
+	 * A checked list with no offers is a failed body, so the directory is checked once.
+	 */
+	public function test_ensure_directory_update_lists_checks_once_when_offers_are_missing(): void {
+		$this->reset_directory_list_check();
+
+		$calls    = array();
+		$callback = null;
+		MonkeyFunctions\when( 'add_filter' )->alias(
+			static function ( $hook, $filter_callback ) use ( &$callback ) {
+				if ( 'http_request_args' === $hook ) {
+					$callback = $filter_callback;
+				}
+
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+						'response'  => array(),
+						'no_update' => array(),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array(),
+						'response'  => array(),
+						'no_update' => array(),
+					);
+				}
+
+				return false;
+			}
+		);
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'clean' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'version', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'plugins', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'themes', func_get_args() );
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame(
+			array(
+				array( 'version', array( array(), true ) ),
+				array( 'plugins', array( array( 'updatebee' => 1 ) ) ),
+				array( 'themes', array( array( 'updatebee' => 1 ) ) ),
+			),
+			$calls
+		);
+		$this->assertIsCallable( $callback );
+		$directory = $callback( array( 'timeout' => 3 ), 'https://api.wordpress.org/plugins/update-check/1.1/' );
+		$this->assertSame( 30, $directory['timeout'] );
+	}
+
+	/**
+	 * A finished list, including one that checked nothing, does not start a directory request.
+	 */
+	public function test_ensure_directory_update_lists_skips_a_finished_list(): void {
+		$this->reset_directory_list_check();
+
+		$calls = 0;
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				++$calls;
+			}
+		);
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key || 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array( 'item' => '1.0' ),
+						'response'  => array(),
+						'no_update' => array(
+							'item' => (object) array( 'new_version' => '1.0' ),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+		$this->assertSame( 0, $calls );
+
+		$this->reset_directory_list_check();
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key || 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array(),
+						'response'  => array(),
+						'no_update' => array(),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+		$this->assertSame( 0, $calls );
+	}
+
+	/**
+	 * A timed-out save does not replace offers that are already stored.
+	 */
+	public function test_keep_finished_plugin_list_rejects_an_unfinished_save(): void {
+		$finished   = (object) array(
+			'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+			'response'  => array(
+				'akismet/akismet.php' => (object) array( 'new_version' => '5.4' ),
+			),
+			'no_update' => array(),
+		);
+		$unfinished = (object) array(
+			'last_checked' => 10,
+			'checked'      => array( 'akismet/akismet.php' => '5.3' ),
+			'response'     => array(),
+			'no_update'    => array(),
+		);
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) use ( $finished ) {
+				return 'update_plugins' === $key ? $finished : false;
+			}
+		);
+
+		$this->assertSame( $finished, Functions::keep_finished_plugin_list( $unfinished ) );
+
+		$replacement = (object) array(
+			'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+			'response'  => array(),
+			'no_update' => array(
+				'akismet/akismet.php' => (object) array( 'new_version' => '5.3' ),
+			),
+		);
+		$this->assertSame( $replacement, Functions::keep_finished_plugin_list( $replacement ) );
+
+		MonkeyFunctions\when( 'wp_cache_get' )->justReturn( false );
+		$this->assertSame( $unfinished, Functions::keep_finished_plugin_list( $unfinished ) );
 	}
 
 	/**
@@ -459,13 +629,25 @@ class FunctionsTest extends TestCase {
 				if ( '_site_transient_update_plugins' === $key || '_site_transient_update_themes' === $key ) {
 					return (object) array(
 						'checked'   => array( 'item' => '1.0' ),
-						'no_update' => array(),
+						'response'  => array(),
+						'no_update' => array(
+							'item' => (object) array( 'new_version' => '1.0' ),
+						),
 					);
 				}
 
 				return false;
 			}
 		);
+	}
+
+	/**
+	 * Allow another repair check in this process.
+	 */
+	private function reset_directory_list_check(): void {
+		$reflection = new ReflectionClass( Functions::class );
+		$checked    = $reflection->getProperty( 'directory_lists_checked' );
+		$checked->setValue( null, false );
 	}
 
 	/**

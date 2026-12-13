@@ -27,6 +27,13 @@ class Functions {
 	public const SKIP_REASON_VERSION = 'updatebee-reason:version';
 
 	/**
+	 * Whether this request already ran a repair check for an unfinished directory list.
+	 *
+	 * @var bool
+	 */
+	private static bool $directory_lists_checked = false;
+
+	/**
 	 * Notes marker for a patches-only hold.
 	 */
 	public const SKIP_REASON_PATCHES = 'updatebee-reason:patches';
@@ -669,6 +676,89 @@ class Functions {
 	}
 
 	/**
+	 * Check WordPress.org when the stored plugin or theme list is not a finished payload.
+	 *
+	 * A page-cache purge can drop the object-cache copy. Core then saves a preflight
+	 * list and, if the directory request times out or returns a non-JSON body, keeps
+	 * that list with last_checked set and no offers. Dashboard → Updates and UpdateBee
+	 * both read it, so the check runs once before those screens render. The current
+	 * lists stay in place until a response replaces them.
+	 *
+	 * @since 1.6.1
+	 */
+	public static function ensure_directory_update_lists(): void {
+		if ( self::$directory_lists_checked || self::directory_update_lists_stored() ) {
+			return;
+		}
+
+		self::$directory_lists_checked = true;
+
+		$extend_timeout = static function ( array $args, string $url ): array {
+			if ( false !== strpos( $url, 'api.wordpress.org' ) ) {
+				$args['timeout'] = 30;
+			}
+
+			return $args;
+		};
+
+		add_filter( 'http_request_args', $extend_timeout, 10, 2 );
+		Hide_Blocked_Updates::unfiltered(
+			static function (): void {
+				wp_version_check( array(), true );
+				wp_update_plugins( array( 'updatebee' => 1 ) );
+				wp_update_themes( array( 'updatebee' => 1 ) );
+			}
+		);
+		remove_filter( 'http_request_args', $extend_timeout, 10 );
+	}
+
+	/**
+	 * Keep a finished plugin list when a save would replace it with an unfinished one.
+	 *
+	 * @since 1.6.1
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public static function keep_finished_plugin_list( $updates ) {
+		return self::keep_finished_directory_list( 'update_plugins', $updates );
+	}
+
+	/**
+	 * Keep a finished theme list when a save would replace it with an unfinished one.
+	 *
+	 * @since 1.6.1
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public static function keep_finished_theme_list( $updates ) {
+		return self::keep_finished_directory_list( 'update_themes', $updates );
+	}
+
+	/**
+	 * Return the stored list when the incoming value is not a finished directory payload.
+	 *
+	 * @since 1.6.1
+	 *
+	 * @param string $key     Transient key, update_plugins or update_themes.
+	 * @param mixed  $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	private static function keep_finished_directory_list( string $key, $updates ) {
+		if ( self::is_finished_directory_list( $updates ) ) {
+			return $updates;
+		}
+
+		$stored = self::stored_update_list( $key );
+		if ( self::is_finished_directory_list( $stored ) ) {
+			return $stored;
+		}
+
+		return $updates;
+	}
+
+	/**
 	 * Take plugin and theme update-save hooks off for one directory check.
 	 *
 	 * @since 1.3.10
@@ -712,31 +802,55 @@ class Functions {
 	 * Whether the stored plugin and theme lists came from a finished directory check.
 	 *
 	 * Core sets checked and no_update only after api.wordpress.org responds. The
-	 * preflight stamp has neither. With an external object cache, a cache miss is
-	 * an empty list. The site option is only the store when that cache is off.
+	 * preflight stamp has neither. A non-empty checked list with nothing in
+	 * response or no_update is a failed body, not a site with nothing to update.
+	 * An empty checked list is finished: the site has no plugins or themes.
+	 * With an external object cache, a cache miss is an empty list. The site
+	 * option is only the store when that cache is off.
 	 *
 	 * @since 1.3.10
 	 *
-	 * @return bool True when both lists have those arrays.
+	 * @return bool True when both lists are finished directory payloads.
 	 */
 	private static function directory_update_lists_stored(): bool {
 		foreach ( array( 'update_plugins', 'update_themes' ) as $key ) {
-			$list = self::stored_update_list( $key );
-			if ( ! is_object( $list ) ) {
-				return false;
-			}
-
-			$fields = get_object_vars( $list );
-			if ( ! isset( $fields['checked'], $fields['no_update'] ) ) {
-				return false;
-			}
-
-			if ( ! is_array( $fields['checked'] ) || ! is_array( $fields['no_update'] ) ) {
+			if ( ! self::is_finished_directory_list( self::stored_update_list( $key ) ) ) {
 				return false;
 			}
 		}
 
 		return true;
+	}
+
+	/**
+	 * Whether one stored list came from a finished directory check.
+	 *
+	 * @since 1.6.1
+	 *
+	 * @param mixed $update_list Stored update list.
+	 * @return bool True when the list has directory arrays and, if it checked anything, an offer bucket.
+	 */
+	private static function is_finished_directory_list( $update_list ): bool {
+		if ( ! is_object( $update_list ) ) {
+			return false;
+		}
+
+		$fields = get_object_vars( $update_list );
+		if ( ! isset( $fields['checked'], $fields['no_update'] ) ) {
+			return false;
+		}
+
+		if ( ! is_array( $fields['checked'] ) || ! is_array( $fields['no_update'] ) ) {
+			return false;
+		}
+
+		if ( array() === $fields['checked'] ) {
+			return true;
+		}
+
+		$response = $fields['response'] ?? null;
+
+		return ( is_array( $response ) && array() !== $response ) || array() !== $fields['no_update'];
 	}
 
 	/**
