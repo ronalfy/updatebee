@@ -3,7 +3,7 @@
 <img width="1544" height="500" alt="UpdateBee Social (1544 x 500 px)" src="https://github.com/user-attachments/assets/675cd94e-c665-4acd-8bb5-e5b9d5e185e8" />
 
 
-Take complete control over your automatic WordPress updates.
+Take complete control over your automatic WordPress updates. Please purchase a license at https://updatebee.com.
 
 - Website: https://updatebee.com
 - Source: https://github.com/ronalfy/updatebee/
@@ -48,7 +48,7 @@ To add a language, copy `languages/updatebee.pot` to `languages/updatebee-<local
 
 ## AI abilities
 
-UpdateBee registers public WordPress Abilities API endpoints for update policy, installed plugins and themes, logs, and the tools-screen actions. Agents reach them through the REST API or, with MCP Adapter installed, through the default MCP server. Connection steps, inputs, and error codes are in [docs/abilities.md](docs/abilities.md).
+UpdateBee registers public WordPress Abilities API endpoints for update policy, installed plugins and themes, logs, and the tools-screen actions. Agents reach them through the REST API or, with MCP Adapter installed, through the default MCP server.
 
 ## Quality checks
 
