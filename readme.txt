@@ -3,7 +3,7 @@ Contributors: ronalfy
 Tags: updates, automatic updates, plugins, themes, cron
 Requires at least: 7.0
 Tested up to: 7.2
-Stable tag: 1.6.0
+Stable tag: 1.6.1
 Requires PHP: 8.2
 License: GPL v3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -143,6 +143,15 @@ Ronald also helped contribute and test automatic upgrades in WordPress 5.5, whic
 If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.org/plugins/companion-auto-update/">Companion Auto Update</a> is a solid alternative.
 
 == Changelog ==
+
+= 1.6.1 =
+
+* A plugin or theme whose pending update fixes a known vulnerability shows a security notice on the WordPress Plugins and Themes screens, and in the update panel inside UpdateBee. The notice names the offered version and the issues it fixes.
+* Available-update email and Slack reports include that same security note when the offered version fixes a known issue.
+* The optional admin bar menu includes Upcoming. It is listed first when Upcoming is the default screen, and otherwise sits directly under Settings.
+* The delay warning on Upcoming can be dismissed, and that dismissal stays for the current user.
+* Logs can be searched and filtered by name, user, and version. A search matches part of the value, including rows shown as None when that label matches.
+* Translation filters for name, locale, and localized name also match part of the value.
 
 = 1.6.0 =
 
