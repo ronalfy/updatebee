@@ -32,7 +32,11 @@ class Functions {
 	private const DIRECTORY_LIST_RETRY_TRANSIENT = 'updatebee_directory_list_retry';
 
 	/**
-	 * Named lock held while one request repairs unfinished directory lists.
+	 * Prefix for the named lock held while one request repairs unfinished directory lists.
+	 *
+	 * MySQL user locks are shared by every database on the server and are truncated
+	 * at 64 characters. The full name adds a hash of this database and the
+	 * installation or network that owns the lists.
 	 */
 	private const DIRECTORY_LIST_LOCK = 'updatebee_directory_lists';
 
@@ -47,6 +51,16 @@ class Functions {
 	 * @var bool
 	 */
 	private static bool $directory_lists_checked = false;
+
+	/**
+	 * Lock name claimed by this request.
+	 *
+	 * Release uses this exact string. Rebuilding it later would free a different
+	 * lock if the database or network changed during the directory check.
+	 *
+	 * @var string
+	 */
+	private static string $directory_list_lock_held = '';
 
 	/**
 	 * Notes marker for a patches-only hold.
@@ -698,9 +712,11 @@ class Functions {
 	 * that list with last_checked set and no offers. Dashboard → Updates and UpdateBee
 	 * both read it, so the check runs once before those screens render. The current
 	 * lists stay in place until a response replaces them. One request holds a lock
-	 * for those checks. Another request does not start a second set until that lock
-	 * is released. A check that is still unfinished waits 15 minutes before another
-	 * admin request tries again. Cron can retry during that wait.
+	 * for those checks. The lock is limited to this database and installation or
+	 * network, so another site on the same MySQL server can still repair its own
+	 * lists. Another request for this site does not start a second set until that
+	 * lock is released. A check that is still unfinished waits 15 minutes before
+	 * another admin request tries again. Cron can retry during that wait.
 	 *
 	 * @since 1.6.1
 	 */
@@ -763,12 +779,20 @@ class Functions {
 			return false;
 		}
 
+		$name = self::directory_list_lock_name();
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
 		$locked = $wpdb->get_var(
-			$wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', self::DIRECTORY_LIST_LOCK, 0 )
+			$wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $name, 0 )
 		);
 
-		return '1' === (string) $locked;
+		if ( '1' !== (string) $locked ) {
+			return false;
+		}
+
+		self::$directory_list_lock_held = $name;
+
+		return true;
 	}
 
 	/**
@@ -779,12 +803,46 @@ class Functions {
 	private static function release_directory_list_lock(): void {
 		global $wpdb;
 
-		if ( ! is_object( $wpdb ) ) {
+		$name                           = self::$directory_list_lock_held;
+		self::$directory_list_lock_held = '';
+
+		if ( '' === $name || ! is_object( $wpdb ) ) {
 			return;
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
-		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::DIRECTORY_LIST_LOCK ) );
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+	}
+
+	/**
+	 * Lock name for this database and installation or network.
+	 *
+	 * Independent WordPress installs that share a MySQL server must not share
+	 * the lock. A slow check on one site would otherwise make another site skip
+	 * repair. The hash keeps each install distinct inside the 64-character limit.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @return string
+	 */
+	private static function directory_list_lock_name(): string {
+		global $wpdb;
+
+		$database = '';
+		$install  = '';
+		if ( is_object( $wpdb ) ) {
+			if ( isset( $wpdb->dbname ) && is_string( $wpdb->dbname ) ) {
+				$database = $wpdb->dbname;
+			}
+			if ( isset( $wpdb->base_prefix ) && is_string( $wpdb->base_prefix ) ) {
+				$install = $wpdb->base_prefix;
+			}
+		}
+
+		$network  = function_exists( 'get_current_network_id' ) ? (string) get_current_network_id() : '';
+		$identity = $database . "\0" . $install . "\0" . $network;
+
+		return self::DIRECTORY_LIST_LOCK . '_' . substr( hash( 'sha256', $identity ), 0, 32 );
 	}
 
 	/**

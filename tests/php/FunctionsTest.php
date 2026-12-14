@@ -681,7 +681,92 @@ class FunctionsTest extends TestCase {
 		$this->assertFalse( $saved );
 		$this->assertFalse( $this->directory_list_check_started() );
 		$this->assertCount( 1, $this->directory_list_lock->queries );
-		$this->assertStringContainsString( "GET_LOCK('updatebee_directory_lists', 0)", $this->directory_list_lock->queries[0] );
+		$name = $this->directory_list_lock_name();
+		$this->assertStringContainsString( "GET_LOCK('{$name}', 0)", $this->directory_list_lock->queries[0] );
+	}
+
+	/**
+	 * Sites that share a MySQL server do not share the directory repair lock.
+	 */
+	public function test_directory_list_lock_name_distinguishes_databases_and_installs(): void {
+		$this->stub_directory_list_lock();
+		$this->directory_list_lock->dbname      = 'site_a';
+		$this->directory_list_lock->base_prefix = 'wp_';
+		$site_a                                 = $this->directory_list_lock_name();
+
+		$this->directory_list_lock->dbname = 'site_b';
+		$site_b                            = $this->directory_list_lock_name();
+
+		$this->directory_list_lock->dbname      = 'site_a';
+		$this->directory_list_lock->base_prefix = 'other_';
+		$other_prefix                           = $this->directory_list_lock_name();
+
+		$this->assertNotSame( $site_a, $site_b );
+		$this->assertNotSame( $site_a, $other_prefix );
+		$this->assertNotSame( 'updatebee_directory_lists', $site_a );
+		$this->assertStringStartsWith( 'updatebee_directory_lists_', $site_a );
+		$this->assertLessThanOrEqual( 64, strlen( $site_a ) );
+	}
+
+	/**
+	 * Networks that share a database and prefix still get different locks.
+	 */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_directory_list_lock_name_includes_the_network(): void {
+		$this->stub_directory_list_lock();
+		$this->directory_list_lock->dbname      = 'shared';
+		$this->directory_list_lock->base_prefix = 'wp_';
+
+		$network_id = 1;
+		MonkeyFunctions\when( 'get_current_network_id' )->alias(
+			static function () use ( &$network_id ) {
+				return $network_id;
+			}
+		);
+
+		$first      = $this->directory_list_lock_name();
+		$network_id = 4;
+		$second     = $this->directory_list_lock_name();
+
+		$this->assertNotSame( $first, $second );
+		$this->assertLessThanOrEqual( 64, strlen( $first ) );
+		$this->assertLessThanOrEqual( 64, strlen( $second ) );
+	}
+
+	/**
+	 * Release frees the lock that was claimed, even if the database identity changes mid-check.
+	 */
+	public function test_ensure_directory_update_lists_releases_the_claimed_lock_name(): void {
+		$this->reset_directory_list_check();
+		$this->stub_unfinished_directory_lists();
+		$this->stub_directory_list_lock();
+		$this->directory_list_lock->dbname      = 'site_a';
+		$this->directory_list_lock->base_prefix = 'wp_';
+		$claimed                                = $this->directory_list_lock_name();
+		$lock                                   = $this->directory_list_lock;
+
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->justReturn( true );
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_version_check' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( $lock ) {
+				$lock->dbname = 'site_b';
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->justReturn( null );
+
+		Functions::ensure_directory_update_lists();
+
+		$renamed = $this->directory_list_lock_name();
+		$queries = $this->directory_list_lock->queries;
+		$this->assertNotSame( $claimed, $renamed );
+		$this->assertCount( 2, $queries );
+		$this->assertStringContainsString( "GET_LOCK('{$claimed}', 0)", $queries[0] );
+		$this->assertStringContainsString( "RELEASE_LOCK('{$claimed}')", $queries[1] );
+		$this->assertStringNotContainsString( "RELEASE_LOCK('{$renamed}')", $queries[1] );
 	}
 
 	/**
@@ -1040,6 +1125,20 @@ class FunctionsTest extends TestCase {
 			public $queries = array();
 
 			/**
+			 * Database that owns this install.
+			 *
+			 * @var string
+			 */
+			public $dbname = 'example_db';
+
+			/**
+			 * Installation prefix shared by the network.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
 			 * Whether GET_LOCK succeeds.
 			 *
 			 * @var bool
@@ -1099,9 +1198,22 @@ class FunctionsTest extends TestCase {
 	private function assert_directory_list_lock_released(): void {
 		$this->assertNotNull( $this->directory_list_lock );
 		$queries = $this->directory_list_lock->queries;
+		$name    = $this->directory_list_lock_name();
 		$this->assertCount( 2, $queries );
-		$this->assertStringContainsString( "GET_LOCK('updatebee_directory_lists', 0)", $queries[0] );
-		$this->assertStringContainsString( "RELEASE_LOCK('updatebee_directory_lists')", $queries[1] );
+		$this->assertStringContainsString( "GET_LOCK('{$name}', 0)", $queries[0] );
+		$this->assertStringContainsString( "RELEASE_LOCK('{$name}')", $queries[1] );
+	}
+
+	/**
+	 * Lock name the repair code builds for the current database stub.
+	 *
+	 * @return string
+	 */
+	private function directory_list_lock_name(): string {
+		$reflection = new ReflectionClass( Functions::class );
+		$method     = $reflection->getMethod( 'directory_list_lock_name' );
+
+		return (string) $method->invoke( null );
 	}
 
 	/**
@@ -1123,6 +1235,9 @@ class FunctionsTest extends TestCase {
 		$reflection = new ReflectionClass( Functions::class );
 		$checked    = $reflection->getProperty( 'directory_lists_checked' );
 		$checked->setValue( null, false );
+
+		$held = $reflection->getProperty( 'directory_list_lock_held' );
+		$held->setValue( null, '' );
 	}
 
 	/**
