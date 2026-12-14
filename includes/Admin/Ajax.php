@@ -148,6 +148,8 @@ class Ajax {
 
 		check_ajax_referer( 'updatebee-retrieve-upcoming-updates', 'nonce' );
 
+		Functions::ensure_directory_update_lists();
+
 		wp_send_json_success( $this->with_delay_notice( Upcoming::get_list() ) );
 	}
 
@@ -413,6 +415,8 @@ class Ajax {
 		}
 
 		check_ajax_referer( 'updatebee-retrieve-plugins', 'nonce' );
+
+		Functions::ensure_directory_update_lists();
 
 		$all_plugins = Functions::get_installed_plugin_files();
 
@@ -762,6 +766,8 @@ class Ajax {
 
 		check_ajax_referer( 'updatebee-retrieve-themes', 'nonce' );
 
+		Functions::ensure_directory_update_lists();
+
 		// Gather the installed themes and the per-theme settings stored by UpdateBee.
 		$installed_themes    = Functions::get_installed_themes();
 		$auto_updated_themes = Functions::get_auto_updates_themes();
@@ -1105,6 +1111,8 @@ class Ajax {
 		}
 
 		check_ajax_referer( 'updatebee-retrieve-translations', 'nonce' );
+
+		Functions::ensure_directory_update_lists();
 
 		$catalog = Functions::get_available_translations();
 		$options = Options::get_options();

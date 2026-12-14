@@ -39,6 +39,15 @@ class Init {
 		Translations::get_instance();
 		Delay_Updates::get_instance();
 		Hide_Blocked_Updates::get_instance();
+		add_action( 'load-update-core.php', array( Functions::class, 'ensure_directory_update_lists' ), 1 );
+		add_action( 'load-plugins.php', array( Functions::class, 'ensure_directory_update_lists' ), 1 );
+		add_action( 'load-themes.php', array( Functions::class, 'ensure_directory_update_lists' ), 1 );
+		add_action( 'load-update.php', array( Functions::class, 'ensure_directory_update_lists' ), 1 );
+		add_action( 'wp_update_plugins', array( Functions::class, 'ensure_directory_update_lists' ), 1 );
+		add_filter( 'pre_set_site_transient_update_plugins', array( Functions::class, 'record_plugin_directory_list' ), 0 );
+		add_filter( 'pre_set_site_transient_update_themes', array( Functions::class, 'record_theme_directory_list' ), 0 );
+		add_filter( 'pre_set_site_transient_update_plugins', array( Functions::class, 'keep_finished_plugin_list' ) );
+		add_filter( 'pre_set_site_transient_update_themes', array( Functions::class, 'keep_finished_theme_list' ) );
 		Upgrade_Notice_Keywords::get_instance();
 		Skip_Version::get_instance();
 		Untested_Updates::get_instance();
