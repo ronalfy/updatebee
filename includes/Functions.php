@@ -32,6 +32,16 @@ class Functions {
 	private const DIRECTORY_LIST_RETRY_TRANSIENT = 'updatebee_directory_list_retry';
 
 	/**
+	 * Named lock held while one request repairs unfinished directory lists.
+	 */
+	private const DIRECTORY_LIST_LOCK = 'updatebee_directory_lists';
+
+	/**
+	 * Property that freezes a directory result before other updaters add entries.
+	 */
+	private const DIRECTORY_FINISHED_PROPERTY = 'updatebee_directory_finished';
+
+	/**
 	 * Whether this request already ran a repair check for an unfinished directory list.
 	 *
 	 * @var bool
@@ -687,9 +697,10 @@ class Functions {
 	 * list and, if the directory request times out or returns a non-JSON body, keeps
 	 * that list with last_checked set and no offers. Dashboard → Updates and UpdateBee
 	 * both read it, so the check runs once before those screens render. The current
-	 * lists stay in place until a response replaces them. A check that is still
-	 * unfinished waits 15 minutes before another admin request tries again. Cron
-	 * can retry during that wait.
+	 * lists stay in place until a response replaces them. One request holds a lock
+	 * for those checks. Another request does not start a second set until that lock
+	 * is released. A check that is still unfinished waits 15 minutes before another
+	 * admin request tries again. Cron can retry during that wait.
 	 *
 	 * @since 1.6.1
 	 */
@@ -699,6 +710,10 @@ class Functions {
 		}
 
 		if ( ! wp_doing_cron() && false !== get_site_transient( self::DIRECTORY_LIST_RETRY_TRANSIENT ) ) {
+			return;
+		}
+
+		if ( ! self::claim_directory_list_lock() ) {
 			return;
 		}
 
@@ -712,19 +727,118 @@ class Functions {
 			return $args;
 		};
 
-		add_filter( 'http_request_args', $extend_timeout, 10, 2 );
-		Hide_Blocked_Updates::unfiltered(
-			static function (): void {
-				wp_version_check( array(), true );
-				wp_update_plugins( array( 'updatebee' => 1 ) );
-				wp_update_themes( array( 'updatebee' => 1 ) );
-			}
-		);
-		remove_filter( 'http_request_args', $extend_timeout, 10 );
+		try {
+			add_filter( 'http_request_args', $extend_timeout, 10, 2 );
+			Hide_Blocked_Updates::unfiltered(
+				static function (): void {
+					wp_version_check( array(), true );
+					wp_update_plugins( array( 'updatebee' => 1 ) );
+					wp_update_themes( array( 'updatebee' => 1 ) );
+				}
+			);
 
-		if ( ! self::directory_update_lists_stored() ) {
-			set_site_transient( self::DIRECTORY_LIST_RETRY_TRANSIENT, time(), 15 * MINUTE_IN_SECONDS );
+			if ( ! self::directory_update_lists_stored() ) {
+				set_site_transient( self::DIRECTORY_LIST_RETRY_TRANSIENT, time(), 15 * MINUTE_IN_SECONDS );
+			}
+		} finally {
+			remove_filter( 'http_request_args', $extend_timeout, 10 );
+			self::release_directory_list_lock();
 		}
+	}
+
+	/**
+	 * Claim the directory repair lock without waiting.
+	 *
+	 * A second admin or AJAX request returns immediately instead of starting
+	 * another set of directory requests.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @return bool Whether this request holds the lock.
+	 */
+	private static function claim_directory_list_lock(): bool {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
+		$locked = $wpdb->get_var(
+			$wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', self::DIRECTORY_LIST_LOCK, 0 )
+		);
+
+		return '1' === (string) $locked;
+	}
+
+	/**
+	 * Release the directory repair lock acquired for this request.
+	 *
+	 * @since 1.6.4
+	 */
+	private static function release_directory_list_lock(): void {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Named lock is not a cached read.
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::DIRECTORY_LIST_LOCK ) );
+	}
+
+	/**
+	 * Freeze whether this plugin list is a finished directory check.
+	 *
+	 * Runs before other updaters. A row they add to checked or no_update does
+	 * not change the stored result. An existing flag is left as it was.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public static function record_plugin_directory_list( $updates ) {
+		return self::record_directory_list( $updates );
+	}
+
+	/**
+	 * Freeze whether this theme list is a finished directory check.
+	 *
+	 * Runs before other updaters. A row they add to checked or no_update does
+	 * not change the stored result. An existing flag is left as it was.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public static function record_theme_directory_list( $updates ) {
+		return self::record_directory_list( $updates );
+	}
+
+	/**
+	 * Store the directory-finished flag when this object does not have one yet.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	private static function record_directory_list( $updates ) {
+		if ( ! is_object( $updates ) ) {
+			return $updates;
+		}
+
+		$fields   = get_object_vars( $updates );
+		$property = self::DIRECTORY_FINISHED_PROPERTY;
+		if ( array_key_exists( $property, $fields ) ) {
+			return $updates;
+		}
+
+		$updates->{$property} = self::directory_payload_is_finished( $fields );
+
+		return $updates;
 	}
 
 	/**
@@ -820,6 +934,9 @@ class Functions {
 	 * preflight stamp has neither. A non-empty checked list with nothing in
 	 * response or no_update is a failed body, not a site with nothing to update.
 	 * An empty checked list is finished: the site has no plugins or themes.
+	 * Other updaters can add checked and no_update rows after that response.
+	 * updatebee_directory_finished stores the directory result before they do.
+	 * Lists saved before that flag existed still use the buckets.
 	 * With an external object cache, a cache miss is an empty list. The site
 	 * option is only the store when that cache is off. The result changes when
 	 * a directory check writes those lists back.
@@ -843,17 +960,42 @@ class Functions {
 	/**
 	 * Whether one stored list came from a finished directory check.
 	 *
+	 * A list saved after record_directory_list() carries updatebee_directory_finished.
+	 * That flag is the directory buckets from before other updaters add checked
+	 * or no_update rows. Older lists still use those buckets.
+	 *
 	 * @since 1.6.1
 	 *
 	 * @param mixed $update_list Stored update list.
-	 * @return bool True when the list has directory arrays and, if it checked anything, an offer bucket.
+	 * @return bool True when the list is a finished directory payload.
 	 */
 	private static function is_finished_directory_list( $update_list ): bool {
 		if ( ! is_object( $update_list ) ) {
 			return false;
 		}
 
-		$fields = get_object_vars( $update_list );
+		$fields   = get_object_vars( $update_list );
+		$property = self::DIRECTORY_FINISHED_PROPERTY;
+		if ( array_key_exists( $property, $fields ) ) {
+			return (bool) $fields[ $property ];
+		}
+
+		return self::directory_payload_is_finished( $fields );
+	}
+
+	/**
+	 * Whether the directory buckets themselves show a finished check.
+	 *
+	 * Missing checked or no_update is unfinished. An empty checked list is
+	 * finished: the site has no plugins or themes. A non-empty checked list
+	 * with nothing in response or no_update is a failed body.
+	 *
+	 * @since 1.6.4
+	 *
+	 * @param array<string, mixed> $fields Update list properties.
+	 * @return bool True when the buckets are a finished directory payload.
+	 */
+	private static function directory_payload_is_finished( array $fields ): bool {
 		if ( ! isset( $fields['checked'], $fields['no_update'] ) ) {
 			return false;
 		}

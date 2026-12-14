@@ -21,6 +21,13 @@ use UpdateBee\Updates\Hide_Blocked_Updates;
 class FunctionsTest extends TestCase {
 
 	/**
+	 * Database stub for the directory repair lock.
+	 *
+	 * @var object|null
+	 */
+	private $directory_list_lock = null;
+
+	/**
 	 * Test camelCase conversion.
 	 */
 	public function test_to_camelcase_converts_underscore_fields() {
@@ -332,6 +339,7 @@ class FunctionsTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		$this->stub_directory_list_lock();
 		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_cache_get' )->alias(
 			static function ( $key ) {
@@ -392,6 +400,7 @@ class FunctionsTest extends TestCase {
 		$this->assertSame( 'updatebee_directory_list_retry', $saved[0] );
 		$this->assertIsInt( $saved[1] );
 		$this->assertSame( 15 * MINUTE_IN_SECONDS, $saved[2] );
+		$this->assert_directory_list_lock_released();
 	}
 
 	/**
@@ -452,6 +461,101 @@ class FunctionsTest extends TestCase {
 	}
 
 	/**
+	 * An updater row added after a failed body does not hide the missing directory offers.
+	 */
+	public function test_ensure_directory_update_lists_checks_when_only_an_updater_filled_no_update(): void {
+		$this->reset_directory_list_check();
+
+		$plugins = (object) array(
+			'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+			'response'  => array(),
+			'no_update' => array(),
+		);
+		$plugins = Functions::record_plugin_directory_list( $plugins );
+		$this->add_updater_no_update_row( $plugins );
+
+		$calls = array();
+		$this->stub_directory_repair_calls( $calls );
+		$this->stub_plugin_list_beside_finished_themes( $plugins );
+
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame(
+			array(
+				array( 'version', array( array(), true ) ),
+				array( 'plugins', array( array( 'updatebee' => 1 ) ) ),
+				array( 'themes', array( array( 'updatebee' => 1 ) ) ),
+			),
+			$calls
+		);
+		$this->assert_directory_list_lock_released();
+	}
+
+	/**
+	 * An updater row added to the preflight stamp does not count as a finished directory check.
+	 */
+	public function test_ensure_directory_update_lists_checks_when_an_updater_fills_the_preflight_stamp(): void {
+		$this->reset_directory_list_check();
+
+		$plugins = (object) array(
+			'last_checked' => 10,
+		);
+		$plugins = Functions::record_plugin_directory_list( $plugins );
+		$this->add_updater_no_update_row( $plugins );
+
+		$calls = array();
+		$this->stub_directory_repair_calls( $calls );
+		$this->stub_plugin_list_beside_finished_themes( $plugins );
+
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame(
+			array(
+				array( 'version', array( array(), true ) ),
+				array( 'plugins', array( array( 'updatebee' => 1 ) ) ),
+				array( 'themes', array( array( 'updatebee' => 1 ) ) ),
+			),
+			$calls
+		);
+		$this->assert_directory_list_lock_released();
+	}
+
+	/**
+	 * A directory offer stays finished after another updater adds its own row.
+	 */
+	public function test_ensure_directory_update_lists_skips_a_directory_offer_with_an_updater_row(): void {
+		$this->reset_directory_list_check();
+
+		$plugins = (object) array(
+			'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+			'response'  => array(),
+			'no_update' => array(
+				'akismet/akismet.php' => (object) array( 'new_version' => '5.3' ),
+			),
+		);
+		$plugins = Functions::record_plugin_directory_list( $plugins );
+		$this->add_updater_no_update_row( $plugins );
+
+		$calls = 0;
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->alias(
+			static function () {
+				throw new \RuntimeException( 'A finished list must not start a retry wait.' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				++$calls;
+			}
+		);
+		$this->stub_plugin_list_beside_finished_themes( $plugins );
+
+		Functions::ensure_directory_update_lists();
+		$this->assertSame( 0, $calls );
+	}
+
+	/**
 	 * A stored retry time keeps the next admin request from checking WordPress.org again.
 	 */
 	public function test_ensure_directory_update_lists_waits_after_a_failed_check(): void {
@@ -498,6 +602,7 @@ class FunctionsTest extends TestCase {
 
 		$this->reset_directory_list_check();
 		$this->stub_unfinished_directory_lists();
+		$this->stub_directory_list_lock();
 
 		$calls = array();
 		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
@@ -534,6 +639,49 @@ class FunctionsTest extends TestCase {
 			),
 			$calls
 		);
+		$this->assert_directory_list_lock_released();
+	}
+
+	/**
+	 * A lock held by another request skips the directory checks.
+	 */
+	public function test_ensure_directory_update_lists_skips_when_the_lock_is_held(): void {
+		$this->reset_directory_list_check();
+		$this->stub_unfinished_directory_lists();
+		$this->stub_directory_list_lock( false );
+
+		$calls = array();
+		$saved = false;
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->alias(
+			static function () use ( &$saved ) {
+				$saved = true;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'version';
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'plugins';
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'themes';
+			}
+		);
+
+		Functions::ensure_directory_update_lists();
+
+		$this->assertSame( array(), $calls );
+		$this->assertFalse( $saved );
+		$this->assertFalse( $this->directory_list_check_started() );
+		$this->assertCount( 1, $this->directory_list_lock->queries );
+		$this->assertStringContainsString( "GET_LOCK('updatebee_directory_lists', 0)", $this->directory_list_lock->queries[0] );
 	}
 
 	/**
@@ -573,6 +721,36 @@ class FunctionsTest extends TestCase {
 
 		MonkeyFunctions\when( 'wp_cache_get' )->justReturn( false );
 		$this->assertSame( $unfinished, Functions::keep_finished_plugin_list( $unfinished ) );
+	}
+
+	/**
+	 * An updater row added after a failed body does not replace offers already stored.
+	 */
+	public function test_keep_finished_plugin_list_keeps_offers_when_an_updater_fills_no_update(): void {
+		$finished = (object) array(
+			'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+			'response'  => array(
+				'akismet/akismet.php' => (object) array( 'new_version' => '5.4' ),
+			),
+			'no_update' => array(),
+		);
+		$incoming = (object) array(
+			'last_checked' => 10,
+			'checked'      => array( 'akismet/akismet.php' => '5.3' ),
+			'response'     => array(),
+			'no_update'    => array(),
+		);
+		$incoming = Functions::record_plugin_directory_list( $incoming );
+		$this->add_updater_no_update_row( $incoming );
+
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) use ( $finished ) {
+				return 'update_plugins' === $key ? $finished : false;
+			}
+		);
+
+		$this->assertSame( $finished, Functions::keep_finished_plugin_list( $incoming ) );
 	}
 
 	/**
@@ -659,6 +837,7 @@ class FunctionsTest extends TestCase {
 	 * Clear the hide-updates singleton so later tests see the filter again.
 	 */
 	protected function tearDown(): void {
+		unset( $GLOBALS['wpdb'] );
 		$this->reset_hide_blocked_updates();
 		parent::tearDown();
 	}
@@ -746,6 +925,79 @@ class FunctionsTest extends TestCase {
 	}
 
 	/**
+	 * Add the row PluginUpdater writes when UpdateBee has no newer version.
+	 *
+	 * @param object $updates Update list.
+	 */
+	private function add_updater_no_update_row( object $updates ): void {
+		if ( ! isset( $updates->checked ) || ! is_array( $updates->checked ) ) {
+			$updates->checked = array();
+		}
+		if ( ! isset( $updates->no_update ) || ! is_array( $updates->no_update ) ) {
+			$updates->no_update = array();
+		}
+
+		$updates->checked['updatebee/updatebee.php']   = '1.6.3';
+		$updates->no_update['updatebee/updatebee.php'] = (object) array(
+			'new_version' => '1.6.3',
+		);
+	}
+
+	/**
+	 * Record the repair checks ensure_directory_update_lists() starts.
+	 *
+	 * @param array<int, array<int, mixed>> $calls Recorded calls.
+	 */
+	private function stub_directory_repair_calls( array &$calls ): void {
+		$this->stub_directory_list_lock();
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( false );
+		MonkeyFunctions\when( 'set_site_transient' )->justReturn( true );
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'version', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'plugins', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'themes', func_get_args() );
+			}
+		);
+	}
+
+	/**
+	 * Store one plugin list beside a theme list that checked nothing.
+	 *
+	 * @param object $plugins Plugin update list.
+	 */
+	private function stub_plugin_list_beside_finished_themes( object $plugins ): void {
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) use ( $plugins ) {
+				if ( 'update_plugins' === $key ) {
+					return $plugins;
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array(),
+						'response'  => array(),
+						'no_update' => array(),
+					);
+				}
+
+				return false;
+			}
+		);
+	}
+
+	/**
 	 * Stored plugin and theme lists that checked something and received no offers.
 	 */
 	private function stub_unfinished_directory_lists(): void {
@@ -771,6 +1023,97 @@ class FunctionsTest extends TestCase {
 				return false;
 			}
 		);
+	}
+
+	/**
+	 * Install a database stub for the directory repair lock.
+	 *
+	 * @param bool $acquired Whether GET_LOCK is granted.
+	 */
+	private function stub_directory_list_lock( bool $acquired = true ): void {
+		$wpdb = new class( $acquired ) {
+			/**
+			 * Lock queries issued by this stub.
+			 *
+			 * @var array<int, string>
+			 */
+			public $queries = array();
+
+			/**
+			 * Whether GET_LOCK succeeds.
+			 *
+			 * @var bool
+			 */
+			private $acquired;
+
+			/**
+			 * Store whether this stub grants the lock.
+			 *
+			 * @param bool $acquired Whether GET_LOCK succeeds.
+			 */
+			public function __construct( bool $acquired ) {
+				$this->acquired = $acquired;
+			}
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Arguments.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				foreach ( $args as $arg ) {
+					$replacement = is_int( $arg ) ? (string) $arg : "'" . (string) $arg . "'";
+					$query       = (string) preg_replace( '/%[sd]/', $replacement, (string) $query, 1 );
+				}
+
+				return (string) $query;
+			}
+
+			/**
+			 * Record a lock query and return its result.
+			 *
+			 * @param string $query Query.
+			 * @return string
+			 */
+			public function get_var( $query ) {
+				$this->queries[] = (string) $query;
+
+				if ( str_contains( (string) $query, 'GET_LOCK' ) ) {
+					return $this->acquired ? '1' : '0';
+				}
+
+				return '1';
+			}
+		};
+
+		$this->directory_list_lock = $wpdb;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test mock.
+		$GLOBALS['wpdb'] = $wpdb;
+	}
+
+	/**
+	 * Assert the repair lock was claimed without waiting and then released.
+	 */
+	private function assert_directory_list_lock_released(): void {
+		$this->assertNotNull( $this->directory_list_lock );
+		$queries = $this->directory_list_lock->queries;
+		$this->assertCount( 2, $queries );
+		$this->assertStringContainsString( "GET_LOCK('updatebee_directory_lists', 0)", $queries[0] );
+		$this->assertStringContainsString( "RELEASE_LOCK('updatebee_directory_lists')", $queries[1] );
+	}
+
+	/**
+	 * Whether this request already started a directory repair check.
+	 *
+	 * @return bool
+	 */
+	private function directory_list_check_started(): bool {
+		$reflection = new ReflectionClass( Functions::class );
+		$checked    = $reflection->getProperty( 'directory_lists_checked' );
+
+		return (bool) $checked->getValue();
 	}
 
 	/**
