@@ -141,6 +141,7 @@
 
 .updatebee-wizard-policy h2,
 .updatebee-wizard-scheduling h2,
+.updatebee-wizard-notifications h2,
 .updatebee-wizard-placeholder h2,
 .updatebee-wizard-selective h3 {
 	margin: 0 0 8px;
@@ -651,6 +652,155 @@
 	margin: 0;
 	color: #8c8f94;
 	font-size: 13px;
+}
+
+.updatebee-wizard-notifications__notice {
+	margin: -8px 0 20px;
+	color: #6b3d00;
+}
+
+.updatebee-wizard-notify-card {
+	margin: 0 0 20px;
+	padding: 20px;
+	border: 1px solid #ececec;
+	border-radius: 12px;
+	background: #fff;
+}
+
+.updatebee-wizard-notify-card h3 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 6px;
+}
+
+.updatebee-wizard-notify-card h3 svg {
+	width: 18px;
+	height: 18px;
+}
+
+.updatebee-wizard-notify-card>p {
+	margin: 0 0 16px;
+	color: #646970;
+}
+
+.updatebee-wizard-core-emails {
+	display: flex;
+	gap: 18px;
+}
+
+.updatebee-wizard-core-emails label,
+.updatebee-wizard-delivery label {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+
+.updatebee-wizard-notify-field {
+	margin: 16px 0 8px;
+}
+
+.updatebee-wizard-notify-field .components-form-token-field__label {
+	font-weight: 600;
+}
+
+.updatebee-wizard-notify-error {
+	margin: 8px 0 0;
+	color: #b32d2e;
+}
+
+.updatebee-wizard-notify-row {
+	display: grid;
+	grid-template-columns: 28px minmax(0, 1fr) auto;
+	gap: 12px;
+	align-items: start;
+	padding: 16px 0;
+	border-top: 1px solid #f0f0f1;
+}
+
+.updatebee-wizard-notify-row__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	color: #646970;
+}
+
+.updatebee-wizard-notify-row__icon svg {
+	width: 20px;
+	height: 20px;
+}
+
+.updatebee-wizard-notify-row__copy strong {
+	display: block;
+	margin-bottom: 4px;
+}
+
+.updatebee-wizard-notify-row__copy p {
+	margin: 0;
+	color: #646970;
+}
+
+.updatebee-wizard-notify-immediate {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 8px !important;
+	color: #8c8f94 !important;
+	font-size: 13px;
+}
+
+.updatebee-wizard-notify-immediate svg {
+	width: 14px;
+	height: 14px;
+}
+
+.updatebee-wizard-delivery {
+	margin: 12px 0 0;
+	padding: 0;
+	border: 0;
+}
+
+.updatebee-wizard-delivery legend {
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+
+.updatebee-wizard-delivery label {
+	display: flex;
+	margin: 0 0 8px;
+}
+
+.updatebee-wizard-toggle {
+	position: relative;
+	width: 40px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: #c3c4c7;
+	cursor: pointer;
+}
+
+.updatebee-wizard-toggle.is-on {
+	background: #1d2327;
+}
+
+.updatebee-wizard-toggle__thumb {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: #fff;
+	transition: transform 0.15s ease;
+}
+
+.updatebee-wizard-toggle.is-on .updatebee-wizard-toggle__thumb {
+	transform: translateX(18px);
 }
 
 @media screen and (max-width: 782px) {

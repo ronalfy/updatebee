@@ -27,6 +27,7 @@ class Ajax {
 		add_action( 'wp_ajax_updatebee_wizard_load', array( $this, 'load' ) );
 		add_action( 'wp_ajax_updatebee_wizard_save_policy', array( $this, 'save_policy' ) );
 		add_action( 'wp_ajax_updatebee_wizard_save_scheduling', array( $this, 'save_scheduling' ) );
+		add_action( 'wp_ajax_updatebee_wizard_save_notifications', array( $this, 'save_notifications' ) );
 		add_action( 'wp_ajax_updatebee_wizard_set_step', array( $this, 'set_step' ) );
 		add_action( 'wp_ajax_updatebee_wizard_skip', array( $this, 'skip' ) );
 		add_action( 'wp_ajax_updatebee_wizard_complete', array( $this, 'complete' ) );
@@ -142,6 +143,64 @@ class Ajax {
 	}
 
 	/**
+	 * Save notification choices and advance to Security.
+	 */
+	public function save_notifications(): void {
+		$this->guard( 'updatebee-wizard-save-notifications' );
+
+		$recipients = '';
+		if ( isset( $_POST['recipients'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			$raw = wp_unslash( $_POST['recipients'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Values are sanitized in Notifications::save().
+			if ( is_array( $raw ) ) {
+				$recipients = $this->posted_list( 'recipients' );
+			} elseif ( is_string( $raw ) ) {
+				$recipients = sanitize_text_field( $raw );
+			}
+		}
+
+		$input = array(
+			'core_emails'        => isset( $_POST['core_emails'] ) ? sanitize_text_field( wp_unslash( $_POST['core_emails'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'recipients'         => $recipients,
+			'successes'          => isset( $_POST['successes'] ) ? sanitize_text_field( wp_unslash( $_POST['successes'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'success_delivery'   => isset( $_POST['success_delivery'] ) ? sanitize_key( wp_unslash( $_POST['success_delivery'] ) ) : 'immediately', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'failures'           => isset( $_POST['failures'] ) ? sanitize_text_field( wp_unslash( $_POST['failures'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'failure_delivery'   => isset( $_POST['failure_delivery'] ) ? sanitize_key( wp_unslash( $_POST['failure_delivery'] ) ) : 'immediately', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'fatals'             => isset( $_POST['fatals'] ) ? sanitize_text_field( wp_unslash( $_POST['fatals'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'available'          => isset( $_POST['available'] ) ? sanitize_text_field( wp_unslash( $_POST['available'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'available_delivery' => isset( $_POST['available_delivery'] ) ? sanitize_key( wp_unslash( $_POST['available_delivery'] ) ) : 'weekly', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+		);
+
+		$saved = Notifications::save( $input );
+		if ( is_wp_error( $saved ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $saved->get_error_message(),
+				)
+			);
+		}
+
+		$state = State::set_step( 'security' );
+		if ( null === $state ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The notification settings were saved, but the wizard could not move to the next step.', 'updatebee' ),
+				)
+			);
+		}
+
+		$screen                          = self::screen_data();
+		$screen['form']['notifications'] = $saved;
+
+		wp_send_json_success(
+			array(
+				'wizard'           => $state,
+				'form'             => $screen['form'],
+				'recipientsDiffer' => false,
+			)
+		);
+	}
+
+	/**
 	 * Persist the current wizard step.
 	 */
 	public function set_step(): void {
@@ -211,17 +270,20 @@ class Ajax {
 	}
 
 	/**
-	 * Combined policy and scheduling payload for the wizard.
+	 * Combined policy, scheduling, and notification payload for the wizard.
 	 *
 	 * @return array<string, mixed> Screen data.
 	 */
 	private static function screen_data(): array {
-		$policy     = Policy::get_screen_data();
-		$scheduling = Scheduling::get_screen_data();
+		$policy        = Policy::get_screen_data();
+		$scheduling    = Scheduling::get_screen_data();
+		$notifications = Notifications::get_screen_data();
 
-		$policy['form']['scheduling'] = $scheduling['scheduling'];
-		$policy['schedulesDiffer']    = $scheduling['schedulesDiffer'];
-		$policy['wpCronStatus']       = $scheduling['wpCronStatus'];
+		$policy['form']['scheduling']    = $scheduling['scheduling'];
+		$policy['form']['notifications'] = $notifications['notifications'];
+		$policy['schedulesDiffer']       = $scheduling['schedulesDiffer'];
+		$policy['wpCronStatus']          = $scheduling['wpCronStatus'];
+		$policy['recipientsDiffer']      = $notifications['recipientsDiffer'];
 
 		return $policy;
 	}

@@ -104,6 +104,7 @@ interface UpdateBeeWizard {
 	loadNonce: string;
 	saveNonce: string;
 	saveSchedulingNonce: string;
+	saveNotificationsNonce: string;
 	stepNonce: string;
 	skipNonce: string;
 	completeNonce: string;

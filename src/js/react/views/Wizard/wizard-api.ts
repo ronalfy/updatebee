@@ -4,6 +4,7 @@
 import sendCommand from '../../../utils/SendCommand';
 import type {
 	WizardFormValues,
+	WizardNotificationsValues,
 	WizardSchedulingValues,
 	WizardScreenData,
 	WizardState,
@@ -88,6 +89,39 @@ export const saveWizardScheduling = async (
 			start_time: values.startTime,
 			day_num: values.dayNum,
 			days_list: values.daysList,
+		},
+		{ allowEmptyArrays: true }
+	);
+	const data = response.data?.data;
+	if ( ! data?.wizard ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Save notification choices and advance the wizard.
+ *
+ * @param values Current notification form values.
+ * @return Saved wizard state.
+ */
+export const saveWizardNotifications = async (
+	values: WizardNotificationsValues
+): Promise< WizardSaveResponse > => {
+	const response = await sendCommand< WizardSaveResponse >(
+		'updatebee_wizard_save_notifications',
+		{
+			nonce: updatebeeWizard.saveNotificationsNonce,
+			core_emails: values.coreEmails ? '1' : '0',
+			recipients: values.recipients,
+			successes: values.successes ? '1' : '0',
+			success_delivery: values.successDelivery,
+			failures: values.failures ? '1' : '0',
+			failure_delivery: values.failureDelivery,
+			fatals: values.fatals ? '1' : '0',
+			available: values.available ? '1' : '0',
+			available_delivery: values.availableDelivery,
 		},
 		{ allowEmptyArrays: true }
 	);

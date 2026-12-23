@@ -117,10 +117,11 @@ class Init {
 			true
 		);
 		Functions::set_script_translations( 'updatebee-wizard' );
+		wp_enqueue_style( 'wp-components' );
 		wp_enqueue_style(
 			'updatebee-wizard',
 			Functions::get_plugin_url( 'build/wizard.css' ),
-			array( 'updatebee-admin' ),
+			array( 'updatebee-admin', 'wp-components' ),
 			is_string( $deps['version'] ) ? $deps['version'] : Functions::get_plugin_version()
 		);
 
@@ -129,16 +130,17 @@ class Init {
 			'updatebee-wizard',
 			'updatebeeWizard',
 			array(
-				'loadNonce'           => wp_create_nonce( 'updatebee-wizard-load' ),
-				'saveNonce'           => wp_create_nonce( 'updatebee-wizard-save-policy' ),
-				'saveSchedulingNonce' => wp_create_nonce( 'updatebee-wizard-save-scheduling' ),
-				'stepNonce'           => wp_create_nonce( 'updatebee-wizard-set-step' ),
-				'skipNonce'           => wp_create_nonce( 'updatebee-wizard-skip' ),
-				'completeNonce'       => wp_create_nonce( 'updatebee-wizard-complete' ),
-				'initialStep'         => $state['step'],
-				'pluginName'          => Functions::get_plugin_name(),
-				'logoUrl'             => Branding::get_default_logo_url(),
-				'hasCustomName'       => '' !== Branding::get_saved_name(),
+				'loadNonce'              => wp_create_nonce( 'updatebee-wizard-load' ),
+				'saveNonce'              => wp_create_nonce( 'updatebee-wizard-save-policy' ),
+				'saveSchedulingNonce'    => wp_create_nonce( 'updatebee-wizard-save-scheduling' ),
+				'saveNotificationsNonce' => wp_create_nonce( 'updatebee-wizard-save-notifications' ),
+				'stepNonce'              => wp_create_nonce( 'updatebee-wizard-set-step' ),
+				'skipNonce'              => wp_create_nonce( 'updatebee-wizard-skip' ),
+				'completeNonce'          => wp_create_nonce( 'updatebee-wizard-complete' ),
+				'initialStep'            => $state['step'],
+				'pluginName'             => Functions::get_plugin_name(),
+				'logoUrl'                => Branding::get_default_logo_url(),
+				'hasCustomName'          => '' !== Branding::get_saved_name(),
 			)
 		);
 	}

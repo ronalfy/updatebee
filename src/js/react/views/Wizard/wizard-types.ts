@@ -25,6 +25,22 @@ export type WizardSchedulingValues = {
 	daysList: number[];
 };
 
+export type WizardReportDelivery = 'immediately' | 'daily' | 'weekly';
+
+export type WizardAvailableDelivery = 'daily' | 'weekly';
+
+export type WizardNotificationsValues = {
+	coreEmails: boolean;
+	recipients: string[];
+	successes: boolean;
+	successDelivery: WizardReportDelivery;
+	failures: boolean;
+	failureDelivery: WizardReportDelivery;
+	fatals: boolean;
+	available: boolean;
+	availableDelivery: WizardAvailableDelivery;
+};
+
 export type WizardWpCronStatus = {
 	constantDefined: boolean;
 	constantValue: boolean | null;
@@ -37,6 +53,7 @@ export type WizardFormValues = {
 	themes: string[];
 	translations: boolean;
 	scheduling: WizardSchedulingValues;
+	notifications: WizardNotificationsValues;
 };
 
 export type WizardState = {
@@ -51,6 +68,7 @@ export type WizardScreenData = {
 	showTranslations: boolean;
 	schedulesDiffer: boolean;
 	wpCronStatus: WizardWpCronStatus;
+	recipientsDiffer: boolean;
 	wizard: WizardState;
 };
 

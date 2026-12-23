@@ -24,6 +24,7 @@ type WizardChromeProps = {
 	onStepSelect?: ( step: WizardStep ) => void;
 	onBack?: () => void;
 	onContinue?: () => void;
+	onSkipStep?: () => void;
 	onReload?: () => void;
 	children: ReactNode;
 };
@@ -42,6 +43,7 @@ type WizardChromeProps = {
  * @param props.onStepSelect     Stepper click handler.
  * @param props.onBack           Back handler.
  * @param props.onContinue       Continue handler.
+ * @param props.onSkipStep       Skip the current optional step.
  * @param props.onReload         Hidden reload handler.
  * @param props.children         Step body.
  */
@@ -57,6 +59,7 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 		onStepSelect,
 		onBack,
 		onContinue,
+		onSkipStep,
 		onReload,
 		children,
 	} = props;
@@ -133,6 +136,16 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 							onClick={ onBack }
 						>
 							{ __( 'Back', 'updatebee' ) }
+						</button>
+					) }
+					{ 'notifications' === currentStep && (
+						<button
+							type="button"
+							className="updatebee-wizard__back"
+							disabled={ busy || ! onSkipStep }
+							onClick={ onSkipStep }
+						>
+							{ __( 'Skip', 'updatebee' ) }
 						</button>
 					) }
 					<button

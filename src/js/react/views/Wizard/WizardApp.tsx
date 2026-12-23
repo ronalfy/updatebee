@@ -22,6 +22,13 @@ import {
 } from '@tanstack/react-router';
 import { ErrorFallback } from '../../components/ErrorBoundary';
 import Loader from '../../components/Loader';
+import NotificationsStep from './NotificationsStep';
+import {
+	defaultNotificationsValues,
+	normalizeNotificationsValues,
+	notificationsNeedRecipients,
+	recipientsAreValid,
+} from './notifications-form';
 import PlaceholderStep from './PlaceholderStep';
 import PolicyStep from './PolicyStep';
 import SchedulingStep from './SchedulingStep';
@@ -34,6 +41,7 @@ import WizardChrome from './WizardChrome';
 import {
 	completeWizard,
 	loadWizard,
+	saveWizardNotifications,
 	saveWizardPolicy,
 	saveWizardScheduling,
 	setWizardStep,
@@ -55,13 +63,14 @@ const defaultFormValues: WizardFormValues = {
 	themes: [],
 	translations: true,
 	scheduling: defaultSchedulingValues(),
+	notifications: defaultNotificationsValues(),
 };
 
 /**
- * Fill missing scheduling values on a loaded wizard form.
+ * Fill missing scheduling and notification values on a loaded wizard form.
  *
  * @param form Loaded form values.
- * @return Form values with scheduling defaults.
+ * @return Form values with scheduling and notification defaults.
  */
 const normalizeFormValues = (
 	form: WizardFormValues | undefined
@@ -69,6 +78,7 @@ const normalizeFormValues = (
 	...defaultFormValues,
 	...( form ?? {} ),
 	scheduling: normalizeSchedulingValues( form?.scheduling ),
+	notifications: normalizeNotificationsValues( form?.notifications ),
 } );
 
 /**
@@ -109,9 +119,15 @@ const WizardLayout = ( props: {
 		data.wizard.step
 	);
 	const savedStepRef = useRef< WizardStep >( data.wizard.step );
+	const savedNotificationsRef = useRef(
+		normalizeNotificationsValues( data.form?.notifications )
+	);
 
 	useEffect( () => {
 		methods.reset( normalizeFormValues( data.form ) );
+		savedNotificationsRef.current = normalizeNotificationsValues(
+			data.form?.notifications
+		);
 	}, [ data.form, methods ] );
 
 	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
@@ -164,6 +180,26 @@ const WizardLayout = ( props: {
 		}
 	}, [] );
 
+	const handleSkipStep = useCallback( async () => {
+		setBusy( true );
+		setError( '' );
+		try {
+			methods.setValue( 'notifications', savedNotificationsRef.current );
+			const saved = await setWizardStep( 'security' );
+			rememberStep( saved.step );
+			await navigate( { to: `/${ saved.step }` } );
+		} catch {
+			setError(
+				__(
+					'The wizard step could not be saved. Try again.',
+					'updatebee'
+				)
+			);
+		} finally {
+			setBusy( false );
+		}
+	}, [ methods, navigate, rememberStep ] );
+
 	const handleContinue = useCallback( async () => {
 		setBusy( true );
 		setContinueBusy( true );
@@ -194,6 +230,48 @@ const WizardLayout = ( props: {
 				return;
 			}
 
+			if ( 'notifications' === currentStep ) {
+				const notifications = normalizeNotificationsValues(
+					methods.getValues( 'notifications' )
+				);
+				if ( ! recipientsAreValid( notifications.recipients ) ) {
+					setError(
+						__(
+							'One or more email addresses are invalid.',
+							'updatebee'
+						)
+					);
+					return;
+				}
+				if (
+					notificationsNeedRecipients( notifications ) &&
+					0 === notifications.recipients.length
+				) {
+					setError(
+						__(
+							'Enter at least one email address for UpdateBee notifications.',
+							'updatebee'
+						)
+					);
+					return;
+				}
+
+				const saved = await saveWizardNotifications( notifications );
+				if ( saved.form?.notifications ) {
+					savedNotificationsRef.current =
+						normalizeNotificationsValues(
+							saved.form.notifications
+						);
+					methods.setValue(
+						'notifications',
+						savedNotificationsRef.current
+					);
+				}
+				rememberStep( saved.wizard.step );
+				await navigate( { to: `/${ saved.wizard.step }` } );
+				return;
+			}
+
 			if ( 'security' === currentStep ) {
 				const url = await completeWizard();
 				window.location.assign( url );
@@ -216,6 +294,13 @@ const WizardLayout = ( props: {
 				setError(
 					__(
 						'The update schedule could not be saved. Try again.',
+						'updatebee'
+					)
+				);
+			} else if ( 'notifications' === currentStep ) {
+				setError(
+					__(
+						'The notification settings could not be saved. Try again.',
 						'updatebee'
 					)
 				);
@@ -261,6 +346,9 @@ const WizardLayout = ( props: {
 				} }
 				onContinue={ () => {
 					void handleContinue();
+				} }
+				onSkipStep={ () => {
+					void handleSkipStep();
 				} }
 				onReload={ onReload }
 			>
@@ -348,7 +436,11 @@ const WizardApp = () => {
 		const notificationsRoute = createRoute( {
 			getParentRoute: () => rootRoute,
 			path: '/notifications',
-			component: () => <PlaceholderStep step="notifications" />,
+			component: () => (
+				<NotificationsStep
+					recipientsDiffer={ Boolean( data.recipientsDiffer ) }
+				/>
+			),
 		} );
 
 		const securityRoute = createRoute( {
