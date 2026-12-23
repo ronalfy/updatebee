@@ -287,6 +287,312 @@ class CronScheduleTest extends TestCase {
 	}
 
 	/**
+	 * An unsaved twicedaily queue shows the live clock and asks for a save.
+	 */
+	public function test_unapplied_twicedaily_payload_matches_the_live_event(): void {
+		$timestamp = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $timestamp );
+
+		$options = array();
+		$events  = array(
+			$timestamp => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertFalse( $payload['schedule_applied'] );
+		$this->assertSame( 'twelve-hours', $payload['schedule'] );
+		$this->assertSame( '15:15', $payload['start_time'] );
+		$this->assertSame( $timestamp, $payload['timestamp'] );
+		$this->assertSame( 0, $payload['pending_check_timestamp'] );
+	}
+
+	/**
+	 * An unsaved twicedaily queue keeps the live recurring clock when a one-off check is also queued.
+	 */
+	public function test_unapplied_twicedaily_payload_ignores_a_one_off_check_clock(): void {
+		$one_off   = strtotime( '2026-12-23 14:00:00 UTC' );
+		$timestamp = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+		$this->assertNotFalse( $timestamp );
+
+		$options = array();
+		$events  = array(
+			$one_off   => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => '',
+						'args'     => array(),
+					),
+				),
+			),
+			$timestamp => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertFalse( $payload['schedule_applied'] );
+		$this->assertSame( 'twelve-hours', $payload['schedule'] );
+		$this->assertSame( '15:15', $payload['start_time'] );
+		$this->assertSame( $timestamp, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
+		$this->assertNotSame( '', $payload['pending_check_datetime'] );
+	}
+
+	/**
+	 * A saved weekly schedule stays editable when an immediate check is queued beside it.
+	 */
+	public function test_saved_weekly_payload_keeps_saved_values_when_one_off_check_is_queued(): void {
+		$one_off = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+
+		$options = array();
+		$events  = array();
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'weekly',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:30',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			)
+		);
+		$this->assertTrue( $saved );
+
+		$events[ $one_off ]['wp_update_plugins']['one-off'] = array(
+			'schedule' => '',
+			'args'     => array(),
+		);
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertSame( 'weekly', $payload['schedule'] );
+		$this->assertSame( '03:30', $payload['start_time'] );
+		$this->assertSame( 'sunday', $payload['day'] );
+		$this->assertNotSame( $one_off, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
+		$this->assertTrue( Updates_Cron::saved_event_is_queued( Updates_Cron::CONTEXT_PLUGINS ) );
+	}
+
+	/**
+	 * A saved daily except-list stays a daily except-list when an immediate check is queued.
+	 */
+	public function test_saved_daily_payload_keeps_except_list_when_one_off_check_is_queued(): void {
+		$one_off = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+
+		$options = array();
+		$events  = array();
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '04:00',
+				'day_num'    => '1',
+				'days_list'  => array( 7 ),
+			)
+		);
+		$this->assertTrue( $saved );
+
+		$events[ $one_off ]['wp_update_plugins']['one-off'] = array(
+			'schedule' => '',
+			'args'     => array(),
+		);
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertSame( 'daily', $payload['schedule'] );
+		$this->assertSame( '04:00', $payload['start_time'] );
+		$this->assertSame( array( 7 ), $payload['days_list'] );
+		$this->assertNotSame( $one_off, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
+	}
+
+	/**
+	 * A saved twelve-hour midnight schedule queues midnight or noon.
+	 */
+	public function test_saved_twelve_hour_midnight_payload_stays_on_the_grid(): void {
+		$options = array();
+		$events  = array();
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			Updates_Cron::get_cron_defaults()
+		);
+		$this->assertTrue( $saved );
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+		$clock   = gmdate( 'H:i', (int) $payload['timestamp'] );
+
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertSame( '00:00', $payload['start_time'] );
+		$this->assertContains( $clock, array( '00:00', '12:00' ) );
+		$this->assertSame( 'updatebee-twelve-hours', $events[ (int) $payload['timestamp'] ]['wp_update_plugins']['event']['schedule'] );
+	}
+
+	/**
+	 * Reset stores the UpdateBee defaults and queues the twelve-hour grid.
+	 */
+	public function test_reset_queues_updatebee_twelve_hours_at_the_default_start(): void {
+		$options = array();
+		$events  = array(
+			2000000000 => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			Updates_Cron::get_cron_defaults()
+		);
+		$this->assertTrue( $saved );
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+		$clock   = gmdate( 'H:i', (int) $payload['timestamp'] );
+
+		$this->assertSame( Updates_Cron::get_cron_defaults()['schedule'], $options['updatebee_plugin_cron_schedule']['schedule'] );
+		$this->assertSame( '00:00', $options['updatebee_plugin_cron_schedule']['start_time'] );
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertContains( $clock, array( '00:00', '12:00' ) );
+		$this->assertCount( 1, $this->hook_events( $events, 'wp_update_plugins' ) );
+		$this->assertSame( 'updatebee-twelve-hours', $this->hook_events( $events, 'wp_update_plugins' )[0]['schedule'] );
+	}
+
+	/**
+	 * Saving core succeeds when two wp_version_check argument lists are queued.
+	 */
+	public function test_core_save_collapses_duplicate_version_check_events(): void {
+		$timestamp = 2000000000;
+		$forced    = md5( serialize( array( array(), true ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+		$options   = array();
+		$events    = array(
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+					$forced => array(
+						'schedule' => 'twicedaily',
+						'args'     => array( array(), true ),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$cleared_empty_only = wp_clear_scheduled_hook( 'wp_version_check' );
+		$this->assertSame( 1, $cleared_empty_only );
+		$this->assertCount( 1, $this->hook_events( $events, 'wp_version_check' ) );
+		$this->assertSame( array( array(), true ), $this->hook_events( $events, 'wp_version_check' )[0]['args'] );
+
+		$events[ $timestamp ]['wp_version_check']['event'] = array(
+			'schedule' => 'twicedaily',
+			'args'     => array(),
+		);
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_CORE,
+			Updates_Cron::get_cron_defaults()
+		);
+		$this->assertTrue( $saved );
+
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 1, $queued );
+		$this->assertSame( 'updatebee-twelve-hours', $queued[0]['schedule'] );
+		$this->assertSame( array(), $queued[0]['args'] );
+	}
+
+	/**
 	 * A failed option write does not touch cron, and a failed clear restores the previous event.
 	 */
 	public function test_save_cron_options_restores_the_previous_schedule_on_failure(): void {
@@ -463,6 +769,56 @@ class CronScheduleTest extends TestCase {
 	}
 
 	/**
+	 * Helpers used when a payload includes crontab commands and a formatted clock.
+	 */
+	private function stub_payload_helpers(): void {
+		$this->stub_home_url();
+		MonkeyFunctions\when( 'esc_js' )->returnArg();
+		MonkeyFunctions\when( 'get_date_from_gmt' )->alias(
+			static function ( $datetime, $format = 'Y-m-d H:i:s' ) {
+				$timestamp = strtotime( (string) $datetime . ' UTC' );
+				if ( false === $timestamp ) {
+					$timestamp = time();
+				}
+				if ( 'w' === $format ) {
+					return gmdate( 'w', $timestamp );
+				}
+
+				return gmdate( (string) $format, $timestamp );
+			}
+		);
+	}
+
+	/**
+	 * Events queued for one hook.
+	 *
+	 * @param array<int, mixed> $events Cron array.
+	 * @param string            $hook   Cron hook.
+	 * @return array<int, array{schedule: string, args: array<int, mixed>}> Hook events.
+	 */
+	private function hook_events( array $events, string $hook ): array {
+		$queued = array();
+		foreach ( $events as $hooks ) {
+			if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+				continue;
+			}
+
+			foreach ( $hooks[ $hook ] as $event ) {
+				if ( ! is_array( $event ) ) {
+					continue;
+				}
+
+				$queued[] = array(
+					'schedule' => isset( $event['schedule'] ) ? (string) $event['schedule'] : '',
+					'args'     => isset( $event['args'] ) && is_array( $event['args'] ) ? $event['args'] : array(),
+				);
+			}
+		}
+
+		return $queued;
+	}
+
+	/**
 	 * Stub the site option and cron queue used by save_cron_options().
 	 *
 	 * @param array<string, mixed> $state Mutable option and queue state.
@@ -506,6 +862,41 @@ class CronScheduleTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
+			static function ( $hook, $args = array() ) use ( &$state ) {
+				if ( ! empty( $state['clear_fails'] ) ) {
+					--$state['clear_fails'];
+					return false;
+				}
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$cleared = 0;
+				foreach ( $state['events'] as $timestamp => $hooks ) {
+					if ( ! is_array( $hooks ) || ! isset( $hooks[ $hook ] ) || ! is_array( $hooks[ $hook ] ) ) {
+						continue;
+					}
+
+					foreach ( $hooks[ $hook ] as $signature => $event ) {
+						$event_args = isset( $event['args'] ) && is_array( $event['args'] ) ? $event['args'] : array();
+						if ( $event_args !== $args ) {
+							continue;
+						}
+
+						unset( $state['events'][ $timestamp ][ $hook ][ $signature ] );
+						++$cleared;
+					}
+
+					if ( array() === $state['events'][ $timestamp ][ $hook ] ) {
+						unset( $state['events'][ $timestamp ][ $hook ] );
+					}
+					if ( array() === $state['events'][ $timestamp ] ) {
+						unset( $state['events'][ $timestamp ] );
+					}
+				}
+				return $cleared;
+			}
+		);
+		MonkeyFunctions\when( 'wp_unschedule_hook' )->alias(
 			static function ( $hook ) use ( &$state ) {
 				if ( ! empty( $state['clear_fails'] ) ) {
 					--$state['clear_fails'];
@@ -532,13 +923,26 @@ class CronScheduleTest extends TestCase {
 				if ( ! is_array( $args ) ) {
 					$args = array();
 				}
-				$state['events'][ (int) $timestamp ][ $hook ]['event'] = array(
+				$signature = array() === $args ? 'event' : md5( serialize( $args ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+				$state['events'][ (int) $timestamp ][ $hook ][ $signature ] = array(
 					'schedule' => (string) $schedule,
 					'args'     => $args,
 				);
 				return true;
 			}
 		);
-		MonkeyFunctions\when( 'wp_schedule_single_event' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_schedule_single_event' )->alias(
+			static function ( $timestamp, $hook, $args = array() ) use ( &$state ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$signature = array() === $args ? 'event' : md5( serialize( $args ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+				$state['events'][ (int) $timestamp ][ $hook ][ $signature ] = array(
+					'schedule' => '',
+					'args'     => $args,
+				);
+				return true;
+			}
+		);
 	}
 }

@@ -64,12 +64,24 @@ const CronScheduleForm = ( props: CronScheduleFormProps ) => {
 				? payload.crontab_equivalent
 				: '';
 		const crontabCommands = mapCrontabCommands( payload );
+		const scheduleApplied = false !== payload.schedule_applied;
+		const pendingCheckTimestamp =
+			typeof payload.pending_check_timestamp === 'number'
+				? payload.pending_check_timestamp
+				: 0;
+		const pendingCheckDatetime =
+			typeof payload.pending_check_datetime === 'string'
+				? payload.pending_check_datetime
+				: '';
 		setValues( ( current ) => ( {
 			...current,
 			datetime,
 			timestamp,
 			crontabEquivalent,
 			crontabCommands,
+			scheduleApplied,
+			pendingCheckTimestamp,
+			pendingCheckDatetime,
 		} ) );
 	};
 
@@ -138,6 +150,20 @@ const CronScheduleForm = ( props: CronScheduleFormProps ) => {
 					{ nextRun }
 				</p>
 			) }
+			{ ! values.scheduleApplied && (
+				<p className="updatebee-cron-unapplied-notice">
+					{ __( 'Save scheduling to apply this time.', 'updatebee' ) }
+				</p>
+			) }
+			{ values.pendingCheckTimestamp > 0 &&
+				values.pendingCheckDatetime && (
+					<p className="updatebee-cron-pending-check-notice">
+						{ `${ __(
+							'An immediate update check is queued:',
+							'updatebee'
+						) } ${ values.pendingCheckDatetime }` }
+					</p>
+				) }
 			<div className="updatebee-cron-form-actions">
 				<Button
 					variant="solid"

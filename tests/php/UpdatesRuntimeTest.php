@@ -833,7 +833,7 @@ class UpdatesRuntimeTest extends TestCase {
 		);
 		$this->assertSame( array(), $scheduled[0]['args'] );
 		$this->assertSame( array(), $scheduled[1]['args'] );
-		$this->assertSame( array( array(), true ), $scheduled[2]['args'] );
+		$this->assertSame( array(), $scheduled[2]['args'] );
 		foreach ( $scheduled as $event ) {
 			$this->assertGreaterThanOrEqual( $before, $event['timestamp'] );
 			$this->assertLessThanOrEqual( time(), $event['timestamp'] );

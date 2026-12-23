@@ -264,7 +264,7 @@ class UninstallTest extends TestCase {
 	 *
 	 * @param array<int, string> $deleted_options    Option keys passed to delete_option.
 	 * @param array<int, string> $deleted_site_meta  Option keys passed to delete_site_option.
-	 * @param array<int, string> $cleared_hooks      Hooks passed to wp_clear_scheduled_hook.
+	 * @param array<int, string> $cleared_hooks      Hooks passed to wp_unschedule_hook.
 	 * @param array<int, string> $deleted_transients Transient names passed to delete_site_transient.
 	 * @param array<int, array>  $deleted_user_meta  Arguments passed to delete_metadata.
 	 */
@@ -281,7 +281,7 @@ class UninstallTest extends TestCase {
 				return true;
 			}
 		);
-		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
+		MonkeyFunctions\when( 'wp_unschedule_hook' )->alias(
 			static function ( $hook ) use ( &$cleared_hooks ) {
 				$cleared_hooks[] = (string) $hook;
 				return 0;
