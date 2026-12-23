@@ -28,6 +28,7 @@ class Ajax {
 		add_action( 'wp_ajax_updatebee_wizard_save_policy', array( $this, 'save_policy' ) );
 		add_action( 'wp_ajax_updatebee_wizard_save_scheduling', array( $this, 'save_scheduling' ) );
 		add_action( 'wp_ajax_updatebee_wizard_save_notifications', array( $this, 'save_notifications' ) );
+		add_action( 'wp_ajax_updatebee_wizard_save_security', array( $this, 'save_security' ) );
 		add_action( 'wp_ajax_updatebee_wizard_set_step', array( $this, 'set_step' ) );
 		add_action( 'wp_ajax_updatebee_wizard_skip', array( $this, 'skip' ) );
 		add_action( 'wp_ajax_updatebee_wizard_complete', array( $this, 'complete' ) );
@@ -201,6 +202,51 @@ class Ajax {
 	}
 
 	/**
+	 * Save security choices. The wizard stays on Security until Finish completes it.
+	 */
+	public function save_security(): void {
+		$this->guard( 'updatebee-wizard-save-security' );
+
+		$scan_days = array();
+		if ( isset( $_POST['scan_days_list'] ) && is_array( $_POST['scan_days_list'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			$scan_days = map_deep( wp_unslash( $_POST['scan_days_list'] ), 'sanitize_text_field' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Values are sanitized in Security::save().
+		}
+
+		$keywords = '';
+		if ( isset( $_POST['keywords'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			$keywords = sanitize_textarea_field( wp_unslash( $_POST['keywords'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+		}
+
+		$input = array(
+			'delay_updates'    => isset( $_POST['delay_updates'] ) ? sanitize_text_field( wp_unslash( $_POST['delay_updates'] ) ) : '0', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'keywords_enabled' => isset( $_POST['keywords_enabled'] ) ? sanitize_text_field( wp_unslash( $_POST['keywords_enabled'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'keywords'         => $keywords,
+			'scan_enabled'     => isset( $_POST['scan_enabled'] ) ? sanitize_text_field( wp_unslash( $_POST['scan_enabled'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'scan_start_time'  => isset( $_POST['scan_start_time'] ) ? sanitize_text_field( wp_unslash( $_POST['scan_start_time'] ) ) : '00:00', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'scan_days_list'   => $scan_days,
+		);
+
+		$saved = Security::save( $input );
+		if ( is_wp_error( $saved ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $saved->get_error_message(),
+				)
+			);
+		}
+
+		$screen                     = self::screen_data();
+		$screen['form']['security'] = $saved;
+
+		wp_send_json_success(
+			array(
+				'wizard' => State::get(),
+				'form'   => $screen['form'],
+			)
+		);
+	}
+
+	/**
 	 * Persist the current wizard step.
 	 */
 	public function set_step(): void {
@@ -247,7 +293,7 @@ class Ajax {
 	}
 
 	/**
-	 * Finish the wizard after the last placeholder step.
+	 * Finish the wizard after the Security step.
 	 */
 	public function complete(): void {
 		$this->guard( 'updatebee-wizard-complete' );
@@ -270,7 +316,7 @@ class Ajax {
 	}
 
 	/**
-	 * Combined policy, scheduling, and notification payload for the wizard.
+	 * Combined policy, scheduling, notification, and security payload for the wizard.
 	 *
 	 * @return array<string, mixed> Screen data.
 	 */
@@ -278,9 +324,11 @@ class Ajax {
 		$policy        = Policy::get_screen_data();
 		$scheduling    = Scheduling::get_screen_data();
 		$notifications = Notifications::get_screen_data();
+		$security      = Security::get_screen_data();
 
 		$policy['form']['scheduling']    = $scheduling['scheduling'];
 		$policy['form']['notifications'] = $notifications['notifications'];
+		$policy['form']['security']      = $security['security'];
 		$policy['schedulesDiffer']       = $scheduling['schedulesDiffer'];
 		$policy['wpCronStatus']          = $scheduling['wpCronStatus'];
 		$policy['recipientsDiffer']      = $notifications['recipientsDiffer'];

@@ -41,6 +41,15 @@ export type WizardNotificationsValues = {
 	availableDelivery: WizardAvailableDelivery;
 };
 
+export type WizardSecurityValues = {
+	delayUpdates: number;
+	keywordsEnabled: boolean;
+	keywords: string;
+	scanEnabled: boolean;
+	scanStartTime: string;
+	scanDaysList: number[];
+};
+
 export type WizardWpCronStatus = {
 	constantDefined: boolean;
 	constantValue: boolean | null;
@@ -54,6 +63,7 @@ export type WizardFormValues = {
 	translations: boolean;
 	scheduling: WizardSchedulingValues;
 	notifications: WizardNotificationsValues;
+	security: WizardSecurityValues;
 };
 
 export type WizardState = {

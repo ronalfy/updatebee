@@ -134,6 +134,7 @@ class Init {
 				'saveNonce'              => wp_create_nonce( 'updatebee-wizard-save-policy' ),
 				'saveSchedulingNonce'    => wp_create_nonce( 'updatebee-wizard-save-scheduling' ),
 				'saveNotificationsNonce' => wp_create_nonce( 'updatebee-wizard-save-notifications' ),
+				'saveSecurityNonce'      => wp_create_nonce( 'updatebee-wizard-save-security' ),
 				'stepNonce'              => wp_create_nonce( 'updatebee-wizard-set-step' ),
 				'skipNonce'              => wp_create_nonce( 'updatebee-wizard-skip' ),
 				'completeNonce'          => wp_create_nonce( 'updatebee-wizard-complete' ),

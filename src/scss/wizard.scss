@@ -803,6 +803,49 @@
 	transform: translateX(18px);
 }
 
+.updatebee-wizard-security-field {
+	margin: 16px 0 0;
+}
+
+.updatebee-wizard-security-field label {
+	display: block;
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+
+.updatebee-wizard-security-field input[type="number"],
+.updatebee-wizard-security-field input[type="time"],
+.updatebee-wizard-security-field textarea {
+	width: 100%;
+	max-width: none;
+	min-height: 44px;
+	padding: 8px 12px;
+	border: 1px solid #dcdcde;
+	border-radius: 10px;
+	background: #fff;
+}
+
+.updatebee-wizard-security-field textarea {
+	min-height: 140px;
+	resize: vertical;
+}
+
+.updatebee-wizard-security-warning {
+	margin: 16px 0 0;
+	color: #6b3d00;
+}
+
+.updatebee-wizard-security-row {
+	display: grid;
+	grid-template-columns: 28px minmax(0, 1fr) auto;
+	gap: 12px;
+	align-items: start;
+}
+
+.updatebee-wizard-security .updatebee-wizard-schedule-field {
+	margin-top: 16px;
+}
+
 @media screen and (max-width: 782px) {
 
 	.updatebee-wizard {

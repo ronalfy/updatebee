@@ -138,7 +138,8 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 							{ __( 'Back', 'updatebee' ) }
 						</button>
 					) }
-					{ 'notifications' === currentStep && (
+					{ ( 'notifications' === currentStep ||
+						'security' === currentStep ) && (
 						<button
 							type="button"
 							className="updatebee-wizard__back"

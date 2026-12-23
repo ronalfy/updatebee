@@ -29,7 +29,6 @@ import {
 	notificationsNeedRecipients,
 	recipientsAreValid,
 } from './notifications-form';
-import PlaceholderStep from './PlaceholderStep';
 import PolicyStep from './PolicyStep';
 import SchedulingStep from './SchedulingStep';
 import {
@@ -37,6 +36,12 @@ import {
 	hasRunnableDays,
 	normalizeSchedulingValues,
 } from './scheduling-form';
+import SecurityStep from './SecurityStep';
+import {
+	defaultSecurityValues,
+	hasKeywords,
+	normalizeSecurityValues,
+} from './security-form';
 import WizardChrome from './WizardChrome';
 import {
 	completeWizard,
@@ -44,6 +49,7 @@ import {
 	saveWizardNotifications,
 	saveWizardPolicy,
 	saveWizardScheduling,
+	saveWizardSecurity,
 	setWizardStep,
 	skipWizard,
 } from './wizard-api';
@@ -64,13 +70,14 @@ const defaultFormValues: WizardFormValues = {
 	translations: true,
 	scheduling: defaultSchedulingValues(),
 	notifications: defaultNotificationsValues(),
+	security: defaultSecurityValues(),
 };
 
 /**
- * Fill missing scheduling and notification values on a loaded wizard form.
+ * Fill missing scheduling, notification, and security values on a loaded wizard form.
  *
  * @param form Loaded form values.
- * @return Form values with scheduling and notification defaults.
+ * @return Form values with scheduling, notification, and security defaults.
  */
 const normalizeFormValues = (
 	form: WizardFormValues | undefined
@@ -79,6 +86,7 @@ const normalizeFormValues = (
 	...( form ?? {} ),
 	scheduling: normalizeSchedulingValues( form?.scheduling ),
 	notifications: normalizeNotificationsValues( form?.notifications ),
+	security: normalizeSecurityValues( form?.security ),
 } );
 
 /**
@@ -184,21 +192,33 @@ const WizardLayout = ( props: {
 		setBusy( true );
 		setError( '' );
 		try {
+			if ( 'security' === currentStep ) {
+				const url = await completeWizard();
+				window.location.assign( url );
+				return;
+			}
+
 			methods.setValue( 'notifications', savedNotificationsRef.current );
 			const saved = await setWizardStep( 'security' );
 			rememberStep( saved.step );
 			await navigate( { to: `/${ saved.step }` } );
 		} catch {
 			setError(
-				__(
-					'The wizard step could not be saved. Try again.',
-					'updatebee'
-				)
+				'security' === currentStep
+					? __(
+							'The wizard could not be finished. Try again.',
+							'updatebee'
+						)
+					: __(
+							'The wizard step could not be saved. Try again.',
+							'updatebee'
+						)
 			);
-		} finally {
 			setBusy( false );
+			return;
 		}
-	}, [ methods, navigate, rememberStep ] );
+		setBusy( false );
+	}, [ currentStep, methods, navigate, rememberStep ] );
 
 	const handleContinue = useCallback( async () => {
 		setBusy( true );
@@ -273,6 +293,35 @@ const WizardLayout = ( props: {
 			}
 
 			if ( 'security' === currentStep ) {
+				const security = normalizeSecurityValues(
+					methods.getValues( 'security' )
+				);
+				if (
+					security.keywordsEnabled &&
+					! hasKeywords( security.keywords )
+				) {
+					setError(
+						__(
+							'Enter at least one security keyword.',
+							'updatebee'
+						)
+					);
+					return;
+				}
+				if (
+					security.scanEnabled &&
+					0 === security.scanDaysList.length
+				) {
+					setError(
+						__(
+							'Choose at least one day for security scanning.',
+							'updatebee'
+						)
+					);
+					return;
+				}
+
+				await saveWizardSecurity( security );
 				const url = await completeWizard();
 				window.location.assign( url );
 				return;
@@ -301,6 +350,13 @@ const WizardLayout = ( props: {
 				setError(
 					__(
 						'The notification settings could not be saved. Try again.',
+						'updatebee'
+					)
+				);
+			} else if ( 'security' === currentStep ) {
+				setError(
+					__(
+						'The security settings could not be saved. Try again.',
 						'updatebee'
 					)
 				);
@@ -446,7 +502,7 @@ const WizardApp = () => {
 		const securityRoute = createRoute( {
 			getParentRoute: () => rootRoute,
 			path: '/security',
-			component: () => <PlaceholderStep step="security" />,
+			component: () => <SecurityStep />,
 		} );
 
 		const indexRoute = createRoute( {

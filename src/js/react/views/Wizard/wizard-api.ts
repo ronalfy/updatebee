@@ -6,6 +6,7 @@ import type {
 	WizardFormValues,
 	WizardNotificationsValues,
 	WizardSchedulingValues,
+	WizardSecurityValues,
 	WizardScreenData,
 	WizardState,
 	WizardStep,
@@ -122,6 +123,36 @@ export const saveWizardNotifications = async (
 			fatals: values.fatals ? '1' : '0',
 			available: values.available ? '1' : '0',
 			available_delivery: values.availableDelivery,
+		},
+		{ allowEmptyArrays: true }
+	);
+	const data = response.data?.data;
+	if ( ! data?.wizard ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Save security choices. The wizard stays on Security until Finish completes it.
+ *
+ * @param values Current security form values.
+ * @return Saved wizard state.
+ */
+export const saveWizardSecurity = async (
+	values: WizardSecurityValues
+): Promise< WizardSaveResponse > => {
+	const response = await sendCommand< WizardSaveResponse >(
+		'updatebee_wizard_save_security',
+		{
+			nonce: updatebeeWizard.saveSecurityNonce,
+			delay_updates: values.delayUpdates,
+			keywords_enabled: values.keywordsEnabled ? '1' : '0',
+			keywords: values.keywords,
+			scan_enabled: values.scanEnabled ? '1' : '0',
+			scan_start_time: values.scanStartTime,
+			scan_days_list: values.scanDaysList,
 		},
 		{ allowEmptyArrays: true }
 	);
