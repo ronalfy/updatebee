@@ -3,7 +3,7 @@ Contributors: ronalfy
 Tags: updates, automatic updates, plugins, themes, cron
 Requires at least: 7.0
 Tested up to: 7.2
-Stable tag: 1.6.3
+Stable tag: 1.6.5
 Requires PHP: 8.2
 License: GPL v3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -143,6 +143,14 @@ Ronald also helped contribute and test automatic upgrades in WordPress 5.5, whic
 If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.org/plugins/companion-auto-update/">Companion Auto Update</a> is a solid alternative.
 
 == Changelog ==
+
+= 1.6.5 =
+* Upcoming lists pending translation packs for WordPress, plugins, and themes. A pack can be installed from that screen, filtered by type, and shows when an automatic translation update is expected.
+* On WordPress 7.2, Upcoming can defer a translation pack so it stays available until you install it, or include it again in automatic updates. Deferred packs are skipped during background translation installs.
+* Translation rows are labeled with a Translation prefix, show the offered pack version, and omit skip-version, block, and changelog actions that apply only to plugins and themes.
+* Cron schedule copy explains that plugin and theme schedules control when WordPress checks for those updates, and that the core schedule also starts automatic plugin, theme, and core installs.
+* When the queued cron time does not match saved settings, the schedule form shows the live queue and asks you to save scheduling to apply that time. An immediate one-off check is listed separately and no longer makes the saved recurring schedule look unapplied.
+* Resetting a cron schedule to defaults uses the same save path as a manual save. Clearing UpdateBee cron events removes duplicate core check jobs, and a forced check no longer leaves a second wp_version_check event behind.
 
 = 1.6.3 =
 
