@@ -87,6 +87,7 @@ interface UpdateBeeTools {
 	previewPolicyNonce: string;
 	applyPolicyNonce: string;
 	pluginName: string;
+	wizardUrl: string;
 	updatesHalt: {
 		active: boolean;
 		expires_at: number;
@@ -98,6 +99,23 @@ interface UpdateBeeTools {
 }
 
 declare const updatebeeTools: UpdateBeeTools;
+
+interface UpdateBeeWizard {
+	loadNonce: string;
+	saveNonce: string;
+	saveSchedulingNonce: string;
+	saveNotificationsNonce: string;
+	saveSecurityNonce: string;
+	stepNonce: string;
+	skipNonce: string;
+	completeNonce: string;
+	initialStep: string;
+	pluginName: string;
+	logoUrl: string;
+	hasCustomName: boolean;
+}
+
+declare const updatebeeWizard: UpdateBeeWizard;
 
 interface UpdateBeeCommands {
 	forceUpdatesNonce: string;

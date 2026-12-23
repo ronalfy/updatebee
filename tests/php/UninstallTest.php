@@ -48,6 +48,7 @@ class UninstallTest extends TestCase {
 		$this->assertEqualsCanonicalizing(
 			array(
 				'updatebee_options',
+				'updatebee_wizard',
 				'updatebee_core_version',
 				'updatebee_delayed_plugin_updates',
 				'updatebee_delayed_theme_updates',

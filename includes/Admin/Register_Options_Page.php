@@ -38,6 +38,7 @@ class Register_Options_Page {
 
 		add_filter( 'parent_file', array( $this, 'filter_parent_file' ) );
 		add_filter( 'submenu_file', array( $this, 'filter_submenu_file' ) );
+		add_action( 'admin_init', array( $this, 'set_admin_page_title' ) );
 		add_action( 'admin_init', array( Settings_Page::class, 'maybe_redirect_branding_tab' ) );
 
 		$tab_init = new Init();
@@ -124,6 +125,35 @@ class Register_Options_Page {
 		}
 
 		return $submenu;
+	}
+
+	/**
+	 * Give WordPress a screen title before admin-header.php calls strip_tags().
+	 *
+	 * When Upcoming is the default screen, the visible menu slug is no longer
+	 * updatebee, so get_admin_page_title() cannot find the registered title.
+	 */
+	public function set_admin_page_title(): void {
+		self::assign_admin_page_title( self::requested_page() );
+	}
+
+	/**
+	 * Set the admin screen title for an UpdateBee request.
+	 *
+	 * @param string $page Requested page query value.
+	 */
+	public static function assign_admin_page_title( string $page ): void {
+		if ( 'updatebee' !== $page ) {
+			return;
+		}
+
+		global $title;
+		if ( ! empty( $title ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core reads $title in admin-header.php.
+		$title = Functions::get_plugin_title();
 	}
 
 	/**

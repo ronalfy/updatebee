@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Branding;
 use UpdateBee\Functions;
 use UpdateBee\Options;
@@ -64,6 +65,10 @@ class Settings_Page {
 	 * @since 1.0.0
 	 */
 	public static function settings_page(): void {
+		if ( Wizard_Init::is_wizard_request() ) {
+			Wizard_Init::render_page();
+			return;
+		}
 		?>
 		<div class="updatebee-settings-header-wrapper">
 			<?php

@@ -1301,6 +1301,38 @@ const ToolsMain = () => {
 						</p>
 					</Card.Content>
 				</Card.Root>
+				<Card.Root className="updatebee-tools-card">
+					<Card.Header>
+						<Card.Title>
+							{ __( 'Setup Wizard', 'updatebee' ) }
+						</Card.Title>
+					</Card.Header>
+					<Card.Content className="updatebee-tools-card-content">
+						<p className="updatebee-tools-card-description">
+							{ sprintf(
+								/* translators: %s: Plugin name. */
+								__(
+									'Run the %s setup wizard again to review automatic update policy and the remaining setup steps.',
+									'updatebee'
+								),
+								updatebeeTools.pluginName
+							) }
+						</p>
+						<p className="updatebee-tools-card-actions">
+							<Button
+								variant="solid"
+								disabled={ isBusy }
+								onClick={ () => {
+									window.location.assign(
+										updatebeeTools.wizardUrl
+									);
+								} }
+							>
+								{ __( 'Run setup wizard', 'updatebee' ) }
+							</Button>
+						</p>
+					</Card.Content>
+				</Card.Root>
 			</div>
 
 			<ToolsFooter

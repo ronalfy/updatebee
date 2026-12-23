@@ -139,6 +139,21 @@ class EasyUpdatesManagerMigrateTest extends TestCase {
 				return $action . '-nonce';
 			}
 		);
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'admin_url' )->alias(
+			static function ( $path = '' ) {
+				return 'https://example.com/wp-admin/' . ltrim( (string) $path, '/' );
+			}
+		);
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg();
+		MonkeyFunctions\when( 'add_query_arg' )->alias(
+			static function ( $args, $url ) {
+				if ( ! is_array( $args ) ) {
+					return $url;
+				}
+				return $url . '&' . http_build_query( $args );
+			}
+		);
 	}
 
 	/**

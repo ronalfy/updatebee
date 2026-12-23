@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Admin\Delay_Notice;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Wizard\State as Wizard_State;
 use UpdateBee\Cron\Clear_Logs;
 use UpdateBee\Cron\Updates_Cron;
 use UpdateBee\Cron\Vulnerability_Scan;
@@ -103,6 +104,7 @@ class Uninstall {
 	private static function site_option_keys(): array {
 		return array(
 			Options::OPTIONS_KEY,
+			Wizard_State::OPTION_KEY,
 			Logs::CORE_VERSION_OPTION,
 			Delay_Updates::PLUGIN_OPTION,
 			Delay_Updates::THEME_OPTION,
