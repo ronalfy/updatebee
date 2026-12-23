@@ -538,17 +538,36 @@ class Updates_Cron {
 	}
 
 	/**
-	 * Whether the saved schedule already has its one queued event.
+	 * Whether the saved schedule already has its queued recurring event.
+	 *
+	 * Extra one-off checks do not make a saved recurring event look unapplied.
 	 *
 	 * @param string $context plugins|themes|core.
-	 * @return bool True when the hook has one updatebee event for that schedule.
+	 * @return bool True when the hook has the saved updatebee recurrence.
 	 */
 	public static function saved_event_is_queued( string $context ): bool {
 		if ( ! in_array( $context, self::get_contexts(), true ) ) {
 			return false;
 		}
 
-		return self::hook_has_single_event( self::get_cron_hook( $context ), self::get_cron_options( $context ) );
+		return self::hook_has_saved_recurring_event( self::get_cron_hook( $context ), self::get_cron_options( $context ) );
+	}
+
+	/**
+	 * Whether the hook has the saved recurrence, ignoring one-off checks.
+	 *
+	 * @param string               $hook    Cron hook.
+	 * @param array<string, mixed> $options Saved schedule.
+	 * @return bool True when one matching recurring event is queued.
+	 */
+	private static function hook_has_saved_recurring_event( string $hook, array $options ): bool {
+		$schedule  = isset( $options['schedule'] ) ? (string) $options['schedule'] : 'twelve-hours';
+		$recurring = self::recurring_hook_events( $hook );
+		if ( 1 !== count( $recurring ) ) {
+			return false;
+		}
+
+		return 'updatebee-' . $schedule === $recurring[0]['schedule'];
 	}
 
 	/**
@@ -586,13 +605,50 @@ class Updates_Cron {
 	}
 
 	/**
-	 * Earliest queued event for a hook, including every argument list.
+	 * Recurring events queued for a hook.
 	 *
 	 * @param string $hook Cron hook.
+	 * @return array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> Recurring events.
+	 */
+	private static function recurring_hook_events( string $hook ): array {
+		$events = array();
+		foreach ( self::snapshot_hook_events( $hook ) as $event ) {
+			if ( '' === $event['schedule'] ) {
+				continue;
+			}
+
+			$events[] = $event;
+		}
+
+		return $events;
+	}
+
+	/**
+	 * One-off checks queued for a hook.
+	 *
+	 * @param string $hook Cron hook.
+	 * @return array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> One-off events.
+	 */
+	private static function one_off_hook_events( string $hook ): array {
+		$events = array();
+		foreach ( self::snapshot_hook_events( $hook ) as $event ) {
+			if ( '' !== $event['schedule'] ) {
+				continue;
+			}
+
+			$events[] = $event;
+		}
+
+		return $events;
+	}
+
+	/**
+	 * Earliest event from a hook snapshot list.
+	 *
+	 * @param array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> $events Event rows.
 	 * @return array{timestamp: int, schedule: string, args: array<int, mixed>}|null Event row, or null when none are queued.
 	 */
-	private static function next_hook_event( string $hook ): ?array {
-		$events = self::snapshot_hook_events( $hook );
+	private static function earliest_hook_event( array $events ): ?array {
 		if ( array() === $events ) {
 			return null;
 		}
@@ -630,20 +686,22 @@ class Updates_Cron {
 	 * @return array<string, mixed>
 	 */
 	public static function get_schedule_payload( string $context ): array {
-		$options = self::get_cron_options( $context );
-		$applied = self::saved_event_is_queued( $context );
-		$live    = self::next_hook_event( self::get_cron_hook( $context ) );
+		$options         = self::get_cron_options( $context );
+		$applied         = self::saved_event_is_queued( $context );
+		$cron_hook       = self::get_cron_hook( $context );
+		$live_recurring  = self::earliest_hook_event( self::recurring_hook_events( $cron_hook ) );
+		$pending_one_off = self::earliest_hook_event( self::one_off_hook_events( $cron_hook ) );
 
-		if ( ! $applied && null !== $live ) {
-			$options['start_time'] = self::local_clock( $live['timestamp'] );
-			if ( 'twicedaily' === $live['schedule'] || '' === $live['schedule'] ) {
+		if ( ! $applied && null !== $live_recurring ) {
+			$options['start_time'] = self::local_clock( $live_recurring['timestamp'] );
+			if ( 'twicedaily' === $live_recurring['schedule'] ) {
 				$options['schedule'] = 'twelve-hours';
-			} elseif ( str_starts_with( $live['schedule'], 'updatebee-' ) ) {
-				$options['schedule'] = substr( $live['schedule'], strlen( 'updatebee-' ) );
+			} elseif ( str_starts_with( $live_recurring['schedule'], 'updatebee-' ) ) {
+				$options['schedule'] = substr( $live_recurring['schedule'], strlen( 'updatebee-' ) );
 			}
 		}
 
-		$next_cron = null !== $live ? $live['timestamp'] : false;
+		$next_cron = null !== $live_recurring ? $live_recurring['timestamp'] : false;
 		if ( false === $next_cron || 0 === $next_cron ) {
 			$preview = Schedules::calculate_next_event( $options, true );
 			if ( $preview > 0 ) {
@@ -663,7 +721,14 @@ class Updates_Cron {
 
 		$payload['schedule_applied'] = $applied;
 
-		$cron_hook = self::get_cron_hook( $context );
+		if ( null !== $pending_one_off && $pending_one_off['timestamp'] > 0 ) {
+			$pending_format                     = Schedules::get_format_from_cron( $pending_one_off['timestamp'] );
+			$payload['pending_check_timestamp'] = $pending_one_off['timestamp'];
+			$payload['pending_check_datetime']  = isset( $pending_format['datetime'] ) ? (string) $pending_format['datetime'] : '';
+		} else {
+			$payload['pending_check_timestamp'] = 0;
+			$payload['pending_check_datetime']  = '';
+		}
 
 		$payload['crontab_equivalent'] = Schedules::get_crontab_equivalent(
 			$options,

@@ -57,6 +57,8 @@ export const defaultCronScheduleValues = (): CronScheduleFormValues => ( {
 	crontabEquivalent: '',
 	crontabCommands: [],
 	scheduleApplied: true,
+	pendingCheckTimestamp: 0,
+	pendingCheckDatetime: '',
 } );
 
 /**
@@ -110,6 +112,14 @@ export const mapPayloadToFormValues = (
 				: '',
 		crontabCommands: mapCrontabCommands( payload ),
 		scheduleApplied: false !== payload.schedule_applied,
+		pendingCheckTimestamp:
+			typeof payload.pending_check_timestamp === 'number'
+				? payload.pending_check_timestamp
+				: 0,
+		pendingCheckDatetime:
+			typeof payload.pending_check_datetime === 'string'
+				? payload.pending_check_datetime
+				: '',
 	};
 };
 

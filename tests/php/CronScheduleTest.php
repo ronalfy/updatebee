@@ -320,6 +320,150 @@ class CronScheduleTest extends TestCase {
 		$this->assertSame( 'twelve-hours', $payload['schedule'] );
 		$this->assertSame( '15:15', $payload['start_time'] );
 		$this->assertSame( $timestamp, $payload['timestamp'] );
+		$this->assertSame( 0, $payload['pending_check_timestamp'] );
+	}
+
+	/**
+	 * An unsaved twicedaily queue keeps the live recurring clock when a one-off check is also queued.
+	 */
+	public function test_unapplied_twicedaily_payload_ignores_a_one_off_check_clock(): void {
+		$one_off   = strtotime( '2026-12-23 14:00:00 UTC' );
+		$timestamp = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+		$this->assertNotFalse( $timestamp );
+
+		$options = array();
+		$events  = array(
+			$one_off   => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => '',
+						'args'     => array(),
+					),
+				),
+			),
+			$timestamp => array(
+				'wp_update_plugins' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertFalse( $payload['schedule_applied'] );
+		$this->assertSame( 'twelve-hours', $payload['schedule'] );
+		$this->assertSame( '15:15', $payload['start_time'] );
+		$this->assertSame( $timestamp, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
+		$this->assertNotSame( '', $payload['pending_check_datetime'] );
+	}
+
+	/**
+	 * A saved weekly schedule stays editable when an immediate check is queued beside it.
+	 */
+	public function test_saved_weekly_payload_keeps_saved_values_when_one_off_check_is_queued(): void {
+		$one_off = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+
+		$options = array();
+		$events  = array();
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'weekly',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:30',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			)
+		);
+		$this->assertTrue( $saved );
+
+		$events[ $one_off ]['wp_update_plugins']['one-off'] = array(
+			'schedule' => '',
+			'args'     => array(),
+		);
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertSame( 'weekly', $payload['schedule'] );
+		$this->assertSame( '03:30', $payload['start_time'] );
+		$this->assertSame( 'sunday', $payload['day'] );
+		$this->assertNotSame( $one_off, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
+		$this->assertTrue( Updates_Cron::saved_event_is_queued( Updates_Cron::CONTEXT_PLUGINS ) );
+	}
+
+	/**
+	 * A saved daily except-list stays a daily except-list when an immediate check is queued.
+	 */
+	public function test_saved_daily_payload_keeps_except_list_when_one_off_check_is_queued(): void {
+		$one_off = strtotime( '2026-12-23 15:15:00 UTC' );
+		$this->assertNotFalse( $one_off );
+
+		$options = array();
+		$events  = array();
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$saved = Updates_Cron::save_cron_options(
+			Updates_Cron::CONTEXT_PLUGINS,
+			array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '04:00',
+				'day_num'    => '1',
+				'days_list'  => array( 7 ),
+			)
+		);
+		$this->assertTrue( $saved );
+
+		$events[ $one_off ]['wp_update_plugins']['one-off'] = array(
+			'schedule' => '',
+			'args'     => array(),
+		);
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_PLUGINS );
+
+		$this->assertTrue( $payload['schedule_applied'] );
+		$this->assertSame( 'daily', $payload['schedule'] );
+		$this->assertSame( '04:00', $payload['start_time'] );
+		$this->assertSame( array( 7 ), $payload['days_list'] );
+		$this->assertNotSame( $one_off, $payload['timestamp'] );
+		$this->assertSame( $one_off, $payload['pending_check_timestamp'] );
 	}
 
 	/**

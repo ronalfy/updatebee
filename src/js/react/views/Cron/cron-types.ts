@@ -33,6 +33,8 @@ export type CronScheduleFormValues = {
 	crontabEquivalent: string;
 	crontabCommands: CronCrontabCommand[];
 	scheduleApplied: boolean;
+	pendingCheckTimestamp: number;
+	pendingCheckDatetime: string;
 };
 
 export type CronSchedulePayload = {
@@ -47,4 +49,6 @@ export type CronSchedulePayload = {
 	crontab_equivalent?: string;
 	crontab_commands?: CronCrontabCommand[];
 	schedule_applied?: boolean;
+	pending_check_timestamp?: number;
+	pending_check_datetime?: string;
 };
