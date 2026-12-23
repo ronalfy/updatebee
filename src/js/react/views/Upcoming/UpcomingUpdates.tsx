@@ -193,7 +193,7 @@ const defaultView: View = {
 	},
 };
 
-const fieldIds = defaultView.fields ?? [];
+const fieldIds = [ 'Type', ...( defaultView.fields ?? [] ) ];
 
 const SKIPPED_READINESS = [ 'skipped', 'patch_held' ];
 
