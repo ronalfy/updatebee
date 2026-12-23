@@ -19,3 +19,4 @@ if ( ! defined( 'UPDATEBEE_VERSION' ) ) {
 
 require_once dirname( __DIR__, 2 ) . '/updater/PluginUpdater.php';
 require_once dirname( __DIR__, 2 ) . '/updater/FluentLicensing.php';
+require_once __DIR__ . '/phpstan-translation-updates.stub';

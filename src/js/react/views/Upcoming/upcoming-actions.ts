@@ -14,7 +14,7 @@ type GetUpcomingActionsArgs = {
 };
 
 /**
- * Build skip, block, changelog, and update actions for an upcoming row.
+ * Build skip, defer, block, changelog, and update actions for an upcoming row.
  *
  * @param args Action callbacks.
  */
@@ -29,7 +29,8 @@ export const getUpcomingActions = (
 			label: __( 'Skip this version', 'updatebee' ),
 			icon: scheduled,
 			supportsBulk: false,
-			isEligible: ( item ) => ! item.Skipped,
+			isEligible: ( item ) =>
+				'translation' !== item.Type && ! item.Skipped,
 			callback: ( items ) => {
 				const item = items[ 0 ];
 				if ( item ) {
@@ -42,7 +43,39 @@ export const getUpcomingActions = (
 			label: __( 'Undo skip', 'updatebee' ),
 			icon: scheduled,
 			supportsBulk: false,
-			isEligible: ( item ) => item.Skipped,
+			isEligible: ( item ) => 'translation' !== item.Type && item.Skipped,
+			callback: ( items ) => {
+				const item = items[ 0 ];
+				if ( item ) {
+					onSkip( item );
+				}
+			},
+		},
+		{
+			id: 'defer-translation',
+			label: __( 'Defer this update', 'updatebee' ),
+			icon: scheduled,
+			supportsBulk: false,
+			isEligible: ( item ) =>
+				'translation' === item.Type &&
+				Boolean( item.CanDefer ) &&
+				! item.Skipped,
+			callback: ( items ) => {
+				const item = items[ 0 ];
+				if ( item ) {
+					onSkip( item );
+				}
+			},
+		},
+		{
+			id: 'undefer-translation',
+			label: __( 'Include in automatic updates', 'updatebee' ),
+			icon: scheduled,
+			supportsBulk: false,
+			isEligible: ( item ) =>
+				'translation' === item.Type &&
+				Boolean( item.CanDefer ) &&
+				item.Skipped,
 			callback: ( items ) => {
 				const item = items[ 0 ];
 				if ( item ) {
@@ -55,7 +88,10 @@ export const getUpcomingActions = (
 			label: __( 'Block updates', 'updatebee' ),
 			icon: lock,
 			supportsBulk: false,
-			isEligible: ( item ) => ! item.FullyBlocked && ! item.Blocked,
+			isEligible: ( item ) =>
+				'translation' !== item.Type &&
+				! item.FullyBlocked &&
+				! item.Blocked,
 			callback: ( items ) => {
 				const item = items[ 0 ];
 				if ( item ) {
@@ -68,7 +104,10 @@ export const getUpcomingActions = (
 			label: __( 'Unblock updates', 'updatebee' ),
 			icon: unlock,
 			supportsBulk: false,
-			isEligible: ( item ) => ! item.FullyBlocked && item.Blocked,
+			isEligible: ( item ) =>
+				'translation' !== item.Type &&
+				! item.FullyBlocked &&
+				item.Blocked,
 			callback: ( items ) => {
 				const item = items[ 0 ];
 				if ( item ) {
@@ -82,6 +121,7 @@ export const getUpcomingActions = (
 			icon: page,
 			supportsBulk: false,
 			isEligible: ( item ) =>
+				'translation' !== item.Type &&
 				Boolean( item.HasChangelog && item.ChangelogNonce ),
 			callback: ( items ) => {
 				const item = items[ 0 ];

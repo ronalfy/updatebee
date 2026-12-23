@@ -114,6 +114,10 @@ class Update_Plan {
 			return self::result( 'skip', 'halted', 'halted', Halt::schedule_label() );
 		}
 
+		if ( 'translation' === $type ) {
+			return self::decide_translation( $id, $offer, $blocked, $skipped, $next_run );
+		}
+
 		if ( $blocked ) {
 			return self::result( 'skip', 'blocked', 'blocked', __( 'Blocked', 'updatebee' ) );
 		}
@@ -215,10 +219,80 @@ class Update_Plan {
 	}
 
 	/**
+	 * Schedule decision for one translation pack.
+	 *
+	 * Delay, skip-version, patch-only, untested, and vulnerability rules stay on plugins and themes.
+	 *
+	 * @param string               $locale   Locale whose auto-update policy applies.
+	 * @param array<string, mixed> $offer    Pack offer. has_package is read.
+	 * @param bool                 $blocked  Locale or translation updates are blocked.
+	 * @param bool                 $deferred This pack is deferred.
+	 * @param int|null             $next_run Next automatic install timestamp.
+	 * @return array{action: string, reason: string, next_eligible_run: int|null, available_at: int|null, label: string, bucket: string} Decision.
+	 */
+	private static function decide_translation( string $locale, array $offer, bool $blocked, bool $deferred, ?int $next_run ): array {
+		if ( $blocked ) {
+			return self::result( 'skip', 'blocked', 'blocked', __( 'Blocked', 'updatebee' ) );
+		}
+
+		if ( $deferred ) {
+			return self::result( 'skip', 'deferred', 'skipped', __( 'Deferred', 'updatebee' ) );
+		}
+
+		if ( ! self::auto_updates_enabled( $locale, 'translation' ) ) {
+			return self::result( 'skip', 'not_scheduled', 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		if ( empty( $offer['has_package'] ) ) {
+			return self::result( 'skip', 'no_package', 'no_package', __( 'No package available', 'updatebee' ) );
+		}
+
+		if ( null === $next_run ) {
+			return self::result( 'skip', 'not_scheduled', 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		$anchor = self::recorded_run_timestamp();
+		if ( null === $anchor ) {
+			$anchor = $next_run;
+		}
+		$install_at = self::next_allowed_weekday( $anchor, self::scheduled_install_interval(), 'translation' );
+		if ( null === $install_at ) {
+			return self::result( 'skip', 'not_scheduled', 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		$now = time();
+		if ( ! ( $install_at <= $now && $next_run <= $now ) && $install_at !== $next_run ) {
+			return self::result(
+				'wait',
+				'weekday',
+				'waiting',
+				sprintf(
+					/* translators: %s: date and time of the next permitted automatic install. */
+					__( 'Scheduled for %s', 'updatebee' ),
+					self::format_time( $install_at )
+				),
+				$install_at
+			);
+		}
+
+		return self::result(
+			'install',
+			'ready',
+			'eligible',
+			sprintf(
+				/* translators: %s: date and time of the next automatic install. */
+				__( 'Scheduled for %s', 'updatebee' ),
+				self::format_time( $next_run )
+			),
+			$next_run
+		);
+	}
+
+	/**
 	 * Whether automatic updates are enabled for this asset.
 	 *
-	 * @param string $id   Plugin file or theme stylesheet.
-	 * @param string $type plugin or theme.
+	 * @param string $id   Plugin file, theme stylesheet, or translation locale.
+	 * @param string $type plugin, theme, or translation.
 	 * @return bool True when the site policy would auto-update it.
 	 */
 	public static function auto_updates_enabled( string $id, string $type ): bool {

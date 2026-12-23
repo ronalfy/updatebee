@@ -644,6 +644,16 @@ class Available_Updates {
 	 * @param array<string, mixed> $translation Translation offer.
 	 * @return string
 	 */
+	public static function translation_display_name( array $translation ): string {
+		return self::translation_name( $translation );
+	}
+
+	/**
+	 * Human-readable translation label.
+	 *
+	 * @param array<string, mixed> $translation Translation offer.
+	 * @return string
+	 */
 	private static function translation_name( array $translation ): string {
 		$type     = isset( $translation['type'] ) ? (string) $translation['type'] : 'core';
 		$slug     = isset( $translation['slug'] ) ? (string) $translation['slug'] : '';

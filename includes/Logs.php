@@ -18,6 +18,7 @@ use UpdateBee\Abilities\Receipt;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Run_Record;
+use UpdateBee\Updates\Translations;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 use UpdateBee\UrlChecks\Runner as Url_Check_Runner;
 
@@ -341,6 +342,11 @@ class Logs {
 		unset( $update_results );
 
 		$language_updates = wp_get_translation_updates();
+		if ( ! $language_updates ) {
+			return;
+		}
+
+		$language_updates = Translations::packs_for_automatic_fallback( $language_updates );
 		if ( ! $language_updates ) {
 			return;
 		}

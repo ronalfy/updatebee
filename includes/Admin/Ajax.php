@@ -37,6 +37,7 @@ use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
 use UpdateBee\Updates\Rollback;
 use UpdateBee\Updates\Skip_Version;
+use UpdateBee\Updates\Translations;
 use UpdateBee\Cron\Vulnerability_Scan;
 use UpdateBee\Updates\Upcoming;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
@@ -99,6 +100,8 @@ class Ajax {
 		add_action( 'wp_ajax_updatebee_toggle_translation_auto_updates', array( $this, 'toggle_translation_auto_updates' ) );
 		add_action( 'wp_ajax_updatebee_toggle_translation_block_updates', array( $this, 'toggle_translation_block_updates' ) );
 		add_action( 'wp_ajax_updatebee_bulk_translation_action', array( $this, 'bulk_translation_action' ) );
+		add_action( 'wp_ajax_updatebee_update_translation', array( $this, 'update_translation' ) );
+		add_action( 'wp_ajax_updatebee_defer_translation', array( $this, 'defer_translation' ) );
 
 		// Log Ajax actions.
 		add_action( 'wp_ajax_updatebee_retrieve_logs', array( $this, 'retrieve_logs' ) );
@@ -139,7 +142,7 @@ class Ajax {
 	}
 
 	/**
-	 * Return pending plugin and theme updates for the Upcoming tab.
+	 * Return pending plugin, theme, and translation updates for the Upcoming tab.
 	 */
 	public function retrieve_upcoming_updates(): void {
 		if ( ! Functions::can_access_options() ) {
@@ -1613,6 +1616,33 @@ class Ajax {
 	}
 
 	/**
+	 * Posted translation pack identifiers.
+	 *
+	 * @return array{type: string, slug: string, language: string, version: string}|null Pack fields, or null when incomplete.
+	 */
+	private function get_posted_translation_pack(): ?array {
+		// Callers verify the per-pack nonce after these identifiers are read.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$type = isset( $_POST['pack_type'] ) ? sanitize_text_field( wp_unslash( $_POST['pack_type'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$slug = isset( $_POST['pack_slug'] ) ? sanitize_text_field( wp_unslash( $_POST['pack_slug'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$language = isset( $_POST['language'] ) ? sanitize_text_field( wp_unslash( $_POST['language'] ) ) : '';
+		$version  = $this->get_posted_version();
+
+		if ( '' === $type || '' === $slug || '' === $language || '' === $version ) {
+			return null;
+		}
+
+		return array(
+			'type'     => $type,
+			'slug'     => $slug,
+			'language' => $language,
+			'version'  => $version,
+		);
+	}
+
+	/**
 	 * Sanitize a posted translation locale.
 	 *
 	 * @return string Locale key such as `da_DK`.
@@ -2016,6 +2046,126 @@ class Ajax {
 	}
 
 	/**
+	 * Install one translation pack from the Upcoming screen.
+	 */
+	public function update_translation(): void {
+		if ( ! Functions::can_access_options() || ! current_user_can( 'update_languages' ) ) {
+			wp_send_json_error();
+		}
+
+		$pack = $this->get_posted_translation_pack();
+		if ( null === $pack ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Translation could not be updated.', 'updatebee' ),
+				)
+			);
+		}
+
+		check_ajax_referer( Translations::update_nonce_action( $pack ), 'nonce' );
+
+		if ( Halt::is_active() ) {
+			wp_send_json_error(
+				array(
+					'message' => Halt::blocked_message(),
+				)
+			);
+		}
+
+		$language = (string) $pack['language'];
+		if ( Functions::auto_updates_blocked( $language, 'translation' ) || Functions::translation_updates_fully_blocked() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Translation updates are blocked.', 'updatebee' ),
+				)
+			);
+		}
+
+		$pending = Translations::find_pending_pack( (string) $pack['type'], (string) $pack['slug'], $language, (string) $pack['version'] );
+		if ( null === $pending || empty( $pending['has_package'] ) ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'Translation could not be updated.', 'updatebee' ),
+				)
+			);
+		}
+
+		$updated = $this->run_translation_upgrade( $pending );
+		if ( ! $this->translation_update_succeeded( $updated['result'] ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $this->translation_update_failure_message(
+						$updated['result'],
+						$updated['skin'],
+						__( 'Translation could not be updated.', 'updatebee' )
+					),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'version' => (string) $pending['version'],
+				'message' => __( 'Translation updated.', 'updatebee' ),
+			)
+		);
+	}
+
+	/**
+	 * Defer or restore one translation pack on WordPress 7.2.
+	 */
+	public function defer_translation(): void {
+		if ( ! Functions::can_access_options() || ! current_user_can( 'update_languages' ) ) {
+			wp_send_json_error();
+		}
+
+		$pack = $this->get_posted_translation_pack();
+		if ( null === $pack ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The translation update could not be deferred.', 'updatebee' ),
+				)
+			);
+		}
+
+		check_ajax_referer( Translations::defer_nonce_action( $pack ), 'nonce' );
+
+		if ( ! Translations::can_defer() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The translation update could not be deferred.', 'updatebee' ),
+				)
+			);
+		}
+
+		$pending = Translations::find_pending_pack( (string) $pack['type'], (string) $pack['slug'], (string) $pack['language'], (string) $pack['version'] );
+		if ( null === $pending ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The translation update could not be deferred.', 'updatebee' ),
+				)
+			);
+		}
+
+		$deferred = $this->get_posted_enabled();
+		if ( ! Translations::set_deferred( $pending, $deferred ) ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The translation update could not be deferred.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => $deferred
+					? __( 'This translation update will remain available until you install it.', 'updatebee' )
+					: __( 'This translation update will install with automatic updates.', 'updatebee' ),
+			)
+		);
+	}
+
+	/**
 	 * Older WordPress.org releases for one plugin.
 	 */
 	public function plugin_rollback_versions(): void {
@@ -2397,6 +2547,87 @@ class Ajax {
 				);
 			}
 		);
+	}
+
+	/**
+	 * Run a single language-pack upgrade with blocked offers still visible to the upgrader.
+	 *
+	 * @param array<string, mixed> $pack Normalized pending pack.
+	 * @return array{result: mixed, skin: \WP_Ajax_Upgrader_Skin}
+	 */
+	private function run_translation_upgrade( array $pack ): array {
+		return Hide_Blocked_Updates::unfiltered(
+			static function () use ( $pack ) {
+				if ( ! class_exists( '\Language_Pack_Upgrader' ) ) {
+					require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+					require_once ABSPATH . 'wp-admin/includes/class-language-pack-upgrader.php';
+				}
+
+				$type = isset( $pack['type'] ) ? (string) $pack['type'] : '';
+				if ( 'plugin' === $type ) {
+					wp_update_plugins();
+				} elseif ( 'theme' === $type ) {
+					wp_update_themes();
+				} else {
+					wp_version_check();
+				}
+
+				Url_Check_Runner::capture_manual_baseline();
+				$skin     = new \WP_Ajax_Upgrader_Skin();
+				$upgrader = new \Language_Pack_Upgrader( $skin );
+				$offer    = (object) array(
+					'type'     => $type,
+					'slug'     => isset( $pack['slug'] ) ? (string) $pack['slug'] : '',
+					'language' => isset( $pack['language'] ) ? (string) $pack['language'] : '',
+					'version'  => isset( $pack['version'] ) ? (string) $pack['version'] : '',
+					'package'  => isset( $pack['package'] ) ? (string) $pack['package'] : '',
+				);
+
+				return array(
+					'result' => $upgrader->bulk_upgrade( array( $offer ) ),
+					'skin'   => $skin,
+				);
+			}
+		);
+	}
+
+	/**
+	 * Whether a language-pack bulk upgrade installed the requested pack.
+	 *
+	 * @param mixed $result Language_Pack_Upgrader bulk result.
+	 * @return bool True when the pack installed.
+	 */
+	private function translation_update_succeeded( $result ): bool {
+		if ( ! is_array( $result ) || ! array_key_exists( 0, $result ) ) {
+			return false;
+		}
+
+		return ! empty( $result[0] ) && ! is_wp_error( $result[0] );
+	}
+
+	/**
+	 * Failure text from a language-pack upgrade.
+	 *
+	 * @param mixed                  $result   Upgrader bulk result.
+	 * @param \WP_Ajax_Upgrader_Skin $skin     Ajax upgrader skin.
+	 * @param string                 $fallback Message when the skin has no error.
+	 * @return string
+	 */
+	private function translation_update_failure_message( $result, \WP_Ajax_Upgrader_Skin $skin, string $fallback ): string {
+		if ( is_wp_error( $result ) ) {
+			return $result->get_error_message();
+		}
+
+		if ( is_array( $result ) && isset( $result[0] ) && is_wp_error( $result[0] ) ) {
+			return $result[0]->get_error_message();
+		}
+
+		$errors = $skin->get_errors();
+		if ( is_wp_error( $errors ) && $errors->has_errors() ) {
+			return $errors->get_error_message();
+		}
+
+		return $fallback;
 	}
 
 	/**

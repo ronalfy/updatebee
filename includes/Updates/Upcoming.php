@@ -1,6 +1,6 @@
 <?php
 /**
- * Pending plugin and theme updates for the Settings screen.
+ * Pending plugin, theme, and translation updates for the Settings screen.
  *
  * @package updatebee
  */
@@ -24,7 +24,7 @@ use UpdateBee\Tables\Table_Url_Check_Results;
 class Upcoming {
 
 	/**
-	 * Pending plugin and theme rows, the next automatic install, and the site delay.
+	 * Pending plugin, theme, and translation rows, the next automatic install, and the site delay.
 	 *
 	 * @return array<string, mixed> List payload.
 	 */
@@ -37,6 +37,10 @@ class Upcoming {
 		}
 
 		foreach ( self::theme_rows( $next_run ) as $row ) {
+			$rows[] = $row;
+		}
+
+		foreach ( self::translation_rows( $next_run ) as $row ) {
 			$rows[] = $row;
 		}
 
@@ -195,6 +199,69 @@ class Upcoming {
 	}
 
 	/**
+	 * Pending translation pack rows.
+	 *
+	 * Blocked locales are omitted. They cannot be installed, so listing them
+	 * looks like an update is available.
+	 *
+	 * @param int|null $next_run Next automatic install timestamp.
+	 * @return array<int, array<string, mixed>> Rows.
+	 */
+	private static function translation_rows( ?int $next_run ): array {
+		if ( Functions::translation_updates_fully_blocked() ) {
+			return array();
+		}
+
+		$rows      = array();
+		$user_can  = current_user_can( 'update_languages' );
+		$can_defer = Translations::can_defer();
+
+		foreach ( Translations::pending_packs() as $pack ) {
+			$language = isset( $pack['language'] ) ? (string) $pack['language'] : '';
+			if ( '' === $language || Functions::auto_updates_blocked( $language, 'translation' ) ) {
+				continue;
+			}
+
+			$deferred    = Translations::is_deferred( $pack );
+			$schedule    = Update_Plan::decide( 'translation', $language, '', $pack, false, $deferred, $next_run );
+			$key         = Translations::pack_key( $pack );
+			$version     = isset( $pack['version'] ) ? (string) $pack['version'] : '';
+			$has_package = ! empty( $pack['has_package'] );
+
+			$rows[] = array(
+				'RowId'          => 'translation:' . $key,
+				'Id'             => $key,
+				'Type'           => 'translation',
+				'Name'           => Translations::display_name( $pack ),
+				'TypeLabel'      => __( 'Translation', 'updatebee' ),
+				'FromVersion'    => '',
+				'ToVersion'      => $version,
+				'Schedule'       => $schedule['label'],
+				'Readiness'      => $schedule['bucket'],
+				'AvailableAt'    => self::moment_payload( $schedule['available_at'] ),
+				'InstallsAt'     => self::moment_payload( $schedule['next_eligible_run'] ),
+				'Status'         => $deferred ? 'skipped' : 'scheduled',
+				'HasPackage'     => $has_package,
+				'FullyBlocked'   => false,
+				'Blocked'        => false,
+				'Skipped'        => $deferred,
+				'CanUpdate'      => self::allows_manual_update( $has_package, false, false, $user_can, false ),
+				'CanDefer'       => $can_defer && $user_can,
+				'SkipNonce'      => $can_defer ? wp_create_nonce( Translations::defer_nonce_action( $pack ) ) : '',
+				'BlockNonce'     => '',
+				'UpdateNonce'    => wp_create_nonce( Translations::update_nonce_action( $pack ) ),
+				'HasChangelog'   => false,
+				'ChangelogNonce' => '',
+				'PackType'       => isset( $pack['type'] ) ? (string) $pack['type'] : '',
+				'PackSlug'       => isset( $pack['slug'] ) ? (string) $pack['slug'] : '',
+				'Language'       => $language,
+			);
+		}
+
+		return $rows;
+	}
+
+	/**
 	 * One upcoming row.
 	 *
 	 * @param string               $type         plugin or theme.
@@ -245,6 +312,7 @@ class Upcoming {
 			'Blocked'        => $blocked,
 			'Skipped'        => $skipped,
 			'CanUpdate'      => self::allows_manual_update( $has_package, $blocked, $fully, $user_can, self::is_version_controlled( $type, $id ) ),
+			'CanDefer'       => false,
 			'SkipNonce'      => wp_create_nonce( $skip_action ),
 			'BlockNonce'     => wp_create_nonce( $block_action ),
 			'UpdateNonce'    => isset( $offer['nonce'] ) ? (string) $offer['nonce'] : '',

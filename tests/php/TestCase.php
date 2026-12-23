@@ -44,6 +44,26 @@ abstract class TestCase extends PHPUnitTestCase {
 				return is_string( $encoded ) ? $encoded : false;
 			}
 		);
+		// Patchwork keeps a function defined once any test stubs it, so later tests need a default.
+		MonkeyFunctions\when( 'wp_get_translation_update_id' )->alias(
+			static function ( $update ) {
+				$update = (object) $update;
+
+				return md5(
+					(string) wp_json_encode(
+						array(
+							'type'     => $update->type ?? '',
+							'slug'     => $update->slug ?? '',
+							'language' => $update->language ?? '',
+							'version'  => $update->version ?? '',
+						)
+					)
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_is_translation_update_deferred' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_deferred_translation_updates' )->justReturn( array() );
+		MonkeyFunctions\when( 'wp_set_deferred_translation_updates' )->justReturn( null );
 		MonkeyFunctions\when( 'sanitize_text_field' )->alias(
 			static function ( $value ) {
 				return is_scalar( $value ) ? trim( (string) $value ) : '';

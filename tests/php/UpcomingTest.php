@@ -1050,6 +1050,189 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * A pending translation pack is listed with the plugin and theme rows.
+	 */
+	public function test_translation_pack_is_listed(): void {
+		$this->stub_list_helpers(
+			array(
+				'translation_auto_updates' => 'on',
+			),
+			array(),
+			array(),
+			array(
+				'akismet/akismet.php' => array(
+					'Name'    => 'Akismet',
+					'Version' => '5.0',
+				),
+			),
+			null,
+			array(
+				array(
+					'type'     => 'plugin',
+					'slug'     => 'akismet',
+					'language' => 'de_DE',
+					'version'  => '5.0.1',
+					'package'  => 'https://downloads.example.com/akismet-de_DE.zip',
+				),
+			)
+		);
+
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'plugin|akismet|de_DE' );
+
+		$this->assertSame( 'translation', $row['Type'] );
+		$this->assertSame( 'Akismet (de_DE)', $row['Name'] );
+		$this->assertSame( '5.0.1', $row['ToVersion'] );
+		$this->assertSame( '', $row['FromVersion'] );
+		$this->assertFalse( $row['Skipped'] );
+		$this->assertFalse( $row['Blocked'] );
+		$this->assertTrue( $row['CanUpdate'] );
+		$this->assertTrue( $row['CanDefer'] );
+		$this->assertFalse( $row['HasChangelog'] );
+		$this->assertSame( 'plugin', $row['PackType'] );
+		$this->assertSame( 'akismet', $row['PackSlug'] );
+		$this->assertSame( 'de_DE', $row['Language'] );
+	}
+
+	/**
+	 * A blocked translation locale is left off the upcoming list.
+	 */
+	public function test_blocked_translation_locale_is_omitted(): void {
+		$this->stub_list_helpers(
+			array(
+				'blocked_translations' => array( 'de_DE' ),
+			),
+			array(),
+			array(),
+			array(),
+			null,
+			array(
+				array(
+					'type'     => 'core',
+					'slug'     => 'default',
+					'language' => 'de_DE',
+					'version'  => '7.2',
+					'package'  => 'https://downloads.example.com/de_DE.zip',
+				),
+				array(
+					'type'     => 'core',
+					'slug'     => 'default',
+					'language' => 'fr_FR',
+					'version'  => '7.2',
+					'package'  => 'https://downloads.example.com/fr_FR.zip',
+				),
+			)
+		);
+
+		$list = Upcoming::get_list();
+		$ids  = array_column( $list['items'], 'Id' );
+
+		$this->assertSame( array( 'core|default|fr_FR' ), $ids );
+		$this->assertSame( 'translation', $list['items'][0]['Type'] );
+	}
+
+	/**
+	 * Fully disabled translation updates omit every pack.
+	 */
+	public function test_disabled_translation_updates_omit_packs(): void {
+		$this->stub_list_helpers(
+			array(
+				'translation_updates_disabled' => 'on',
+			),
+			array(),
+			array(),
+			array(),
+			null,
+			array(
+				array(
+					'type'     => 'core',
+					'slug'     => 'default',
+					'language' => 'de_DE',
+					'version'  => '7.2',
+					'package'  => 'https://downloads.example.com/de_DE.zip',
+				),
+			)
+		);
+
+		$list = Upcoming::get_list();
+
+		$this->assertSame( array(), $list['items'] );
+	}
+
+	/**
+	 * A deferred translation pack is listed as skipped and counted with skipped rows.
+	 */
+	public function test_deferred_translation_pack_is_skipped(): void {
+		$deferred = array();
+		MonkeyFunctions\when( 'wp_get_translation_update_id' )->alias(
+			static function ( $update ) {
+				$update = (object) $update;
+
+				return md5(
+					(string) wp_json_encode(
+						array(
+							'type'     => $update->type ?? '',
+							'slug'     => $update->slug ?? '',
+							'language' => $update->language ?? '',
+							'version'  => $update->version ?? '',
+						)
+					)
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_is_translation_update_deferred' )->alias(
+			static function ( $update ) use ( &$deferred ) {
+				$id = wp_get_translation_update_id( $update );
+
+				return isset( $deferred[ $id ] );
+			}
+		);
+		MonkeyFunctions\when( 'wp_get_deferred_translation_updates' )->alias(
+			static function () use ( &$deferred ) {
+				return $deferred;
+			}
+		);
+		MonkeyFunctions\when( 'wp_set_deferred_translation_updates' )->alias(
+			static function ( $updates ) use ( &$deferred ) {
+				$deferred = array();
+				foreach ( (array) $updates as $update ) {
+					$deferred[ wp_get_translation_update_id( $update ) ] = (array) $update;
+				}
+			}
+		);
+
+		$pack = array(
+			'type'     => 'core',
+			'slug'     => 'default',
+			'language' => 'de_DE',
+			'version'  => '7.2',
+			'package'  => 'https://downloads.example.com/de_DE.zip',
+		);
+		$deferred[ wp_get_translation_update_id( $pack ) ] = $pack;
+
+		$this->stub_list_helpers(
+			array(
+				'translation_auto_updates' => 'on',
+			),
+			array(),
+			array(),
+			array(),
+			null,
+			array( $pack )
+		);
+
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'core|default|de_DE' );
+
+		$this->assertTrue( $row['Skipped'] );
+		$this->assertTrue( $row['CanDefer'] );
+		$this->assertTrue( $row['CanUpdate'] );
+		$this->assertSame( 'skipped', $row['Readiness'] );
+		$this->assertSame( 'Deferred', $row['Schedule'] );
+		$this->assertSame( 1, $list['skipped'] );
+	}
+
+	/**
 	 * Stub the WordPress calls used while building upcoming rows.
 	 *
 	 * @param array<string, mixed>                      $options         Stored updatebee_options values.
@@ -1057,8 +1240,9 @@ class UpcomingTest extends TestCase {
 	 * @param array<string, mixed>                      $plugin_stamps   First-seen plugin update stamps.
 	 * @param array<string, array<string, string>>|null $installed       Installed plugins. Null uses the default plugins.
 	 * @param int|null                                  $halt_expires    Active halt end time. Null leaves updates running.
+	 * @param array<int, array<string, string>>         $translations    Pending translation packs.
 	 */
-	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array(), ?array $installed = null, ?int $halt_expires = null ): void {
+	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array(), ?array $installed = null, ?int $halt_expires = null, array $translations = array() ): void {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
 		}
@@ -1150,14 +1334,15 @@ class UpcomingTest extends TestCase {
 			),
 		);
 		MonkeyFunctions\when( 'get_site_transient' )->alias(
-			static function ( $key ) use ( $plugin_response ) {
-				if ( 'update_plugins' !== $key ) {
-					return false;
+			static function ( $key ) use ( $plugin_response, $translations ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response'     => $plugin_response,
+						'translations' => $translations,
+					);
 				}
 
-				return (object) array(
-					'response' => $plugin_response,
-				);
+				return false;
 			}
 		);
 	}
