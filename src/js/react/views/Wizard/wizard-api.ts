@@ -4,6 +4,7 @@
 import sendCommand from '../../../utils/SendCommand';
 import type {
 	WizardFormValues,
+	WizardSchedulingValues,
 	WizardScreenData,
 	WizardState,
 	WizardStep,
@@ -57,6 +58,36 @@ export const saveWizardPolicy = async (
 			plugins: values.plugins,
 			themes: values.themes,
 			translations: values.translations ? '1' : '0',
+		},
+		{ allowEmptyArrays: true }
+	);
+	const data = response.data?.data;
+	if ( ! data?.wizard ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Save the shared update schedule and advance the wizard.
+ *
+ * @param values Current scheduling form values.
+ * @return Saved wizard state.
+ */
+export const saveWizardScheduling = async (
+	values: WizardSchedulingValues
+): Promise< WizardSaveResponse > => {
+	const response = await sendCommand< WizardSaveResponse >(
+		'updatebee_wizard_save_scheduling',
+		{
+			nonce: updatebeeWizard.saveSchedulingNonce,
+			schedule: values.schedule,
+			day: values.day,
+			week: values.week,
+			start_time: values.startTime,
+			day_num: values.dayNum,
+			days_list: values.daysList,
 		},
 		{ allowEmptyArrays: true }
 	);

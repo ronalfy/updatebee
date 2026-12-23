@@ -26,6 +26,7 @@ class Ajax {
 	public function run(): void {
 		add_action( 'wp_ajax_updatebee_wizard_load', array( $this, 'load' ) );
 		add_action( 'wp_ajax_updatebee_wizard_save_policy', array( $this, 'save_policy' ) );
+		add_action( 'wp_ajax_updatebee_wizard_save_scheduling', array( $this, 'save_scheduling' ) );
 		add_action( 'wp_ajax_updatebee_wizard_set_step', array( $this, 'set_step' ) );
 		add_action( 'wp_ajax_updatebee_wizard_skip', array( $this, 'skip' ) );
 		add_action( 'wp_ajax_updatebee_wizard_complete', array( $this, 'complete' ) );
@@ -41,7 +42,7 @@ class Ajax {
 			State::start( State::get()['step'] );
 		}
 
-		wp_send_json_success( Policy::get_screen_data() );
+		wp_send_json_success( self::screen_data() );
 	}
 
 	/**
@@ -76,10 +77,66 @@ class Ajax {
 			);
 		}
 
+		$screen         = self::screen_data();
+		$screen['form'] = array_merge(
+			$screen['form'],
+			Policy::form_from_options( $saved )
+		);
+
 		wp_send_json_success(
 			array(
 				'wizard' => $state,
-				'form'   => Policy::form_from_options( $saved ),
+				'form'   => $screen['form'],
+			)
+		);
+	}
+
+	/**
+	 * Save one shared schedule and advance to Notifications.
+	 */
+	public function save_scheduling(): void {
+		$this->guard( 'updatebee-wizard-save-scheduling' );
+
+		$days_list = array();
+		if ( isset( $_POST['days_list'] ) && is_array( $_POST['days_list'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			$days_list = map_deep( wp_unslash( $_POST['days_list'] ), 'sanitize_text_field' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Values are sanitized in Scheduling::save().
+		}
+
+		$input = array(
+			'schedule'   => isset( $_POST['schedule'] ) ? sanitize_key( wp_unslash( $_POST['schedule'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'day'        => isset( $_POST['day'] ) ? sanitize_key( wp_unslash( $_POST['day'] ) ) : 'sunday', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'week'       => isset( $_POST['week'] ) ? sanitize_text_field( wp_unslash( $_POST['week'] ) ) : '1', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'start_time' => isset( $_POST['start_time'] ) ? sanitize_text_field( wp_unslash( $_POST['start_time'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'day_num'    => isset( $_POST['day_num'] ) ? sanitize_text_field( wp_unslash( $_POST['day_num'] ) ) : '1', // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Guard already checked the nonce.
+			'days_list'  => $days_list,
+		);
+
+		$saved = Scheduling::save( $input );
+		if ( is_wp_error( $saved ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $saved->get_error_message(),
+				)
+			);
+		}
+
+		$state = State::set_step( 'notifications' );
+		if ( null === $state ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The update schedule was saved, but the wizard could not move to the next step.', 'updatebee' ),
+				)
+			);
+		}
+
+		$screen                       = self::screen_data();
+		$screen['form']['scheduling'] = $saved;
+
+		wp_send_json_success(
+			array(
+				'wizard'          => $state,
+				'form'            => $screen['form'],
+				'schedulesDiffer' => false,
 			)
 		);
 	}
@@ -117,7 +174,7 @@ class Ajax {
 		if ( null === $state ) {
 			wp_send_json_error(
 				array(
-					'message' => __( 'The wizard could not be skipped. Try again.', 'updatebee' ),
+					'message' => __( 'The wizard could not be exited. Try again.', 'updatebee' ),
 				)
 			);
 		}
@@ -151,6 +208,22 @@ class Ajax {
 				'redirectUrl' => Functions::get_settings_url( Feature_Visibility::get_default_tab() ),
 			)
 		);
+	}
+
+	/**
+	 * Combined policy and scheduling payload for the wizard.
+	 *
+	 * @return array<string, mixed> Screen data.
+	 */
+	private static function screen_data(): array {
+		$policy     = Policy::get_screen_data();
+		$scheduling = Scheduling::get_screen_data();
+
+		$policy['form']['scheduling'] = $scheduling['scheduling'];
+		$policy['schedulesDiffer']    = $scheduling['schedulesDiffer'];
+		$policy['wpCronStatus']       = $scheduling['wpCronStatus'];
+
+		return $policy;
 	}
 
 	/**

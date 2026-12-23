@@ -82,7 +82,7 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 					onClick={ onSkip }
 					disabled={ busy || skipDisabled || ! onSkip }
 				>
-					{ __( 'Skip wizard', 'updatebee' ) }
+					{ __( 'Exit Wizard', 'updatebee' ) }
 					<span aria-hidden="true">×</span>
 				</button>
 			</header>

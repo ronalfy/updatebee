@@ -140,6 +140,7 @@
 }
 
 .updatebee-wizard-policy h2,
+.updatebee-wizard-scheduling h2,
 .updatebee-wizard-placeholder h2,
 .updatebee-wizard-selective h3 {
 	margin: 0 0 8px;
@@ -498,6 +499,160 @@
 	color: #b32d2e;
 }
 
+.updatebee-wizard-cron-status {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	margin: 0 0 24px;
+	padding: 14px 16px;
+	border-radius: 10px;
+}
+
+.updatebee-wizard-cron-status.is-success {
+	background: #edfaef;
+	color: #1e4620;
+}
+
+.updatebee-wizard-cron-status.is-warning {
+	background: #fcf0e3;
+	color: #6b3d00;
+}
+
+.updatebee-wizard-cron-status__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 22px;
+	height: 22px;
+	margin-top: 1px;
+	border-radius: 50%;
+	background: #1e8c3a;
+	color: #fff;
+}
+
+.updatebee-wizard-cron-status.is-warning .updatebee-wizard-cron-status__icon {
+	background: #dba617;
+}
+
+.updatebee-wizard-cron-status__icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.updatebee-wizard-cron-status strong {
+	display: block;
+	margin-bottom: 2px;
+}
+
+.updatebee-wizard-cron-status p {
+	margin: 0;
+}
+
+.updatebee-wizard-scheduling__notice {
+	margin: -8px 0 20px;
+	color: #6b3d00;
+}
+
+.updatebee-wizard-schedule-card,
+.updatebee-wizard-schedule-summary {
+	margin: 0 0 20px;
+	padding: 20px;
+	border: 1px solid #ececec;
+	border-radius: 12px;
+	background: #fff;
+}
+
+.updatebee-wizard-schedule-card h3,
+.updatebee-wizard-schedule-summary h3 {
+	margin: 0 0 6px;
+}
+
+.updatebee-wizard-schedule-card>p,
+.updatebee-wizard-schedule-summary p {
+	margin: 0 0 18px;
+	color: #646970;
+}
+
+.updatebee-wizard-schedule-summary h3 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.updatebee-wizard-schedule-summary h3 svg {
+	width: 18px;
+	height: 18px;
+}
+
+.updatebee-wizard-schedule-summary p {
+	margin: 0;
+	color: #1d2327;
+	font-weight: 600;
+}
+
+.updatebee-wizard-schedule-field {
+	margin: 0 0 18px;
+}
+
+.updatebee-wizard-schedule-field:last-child {
+	margin-bottom: 0;
+}
+
+.updatebee-wizard-schedule-field label,
+.updatebee-wizard-schedule-days-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 12px;
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+
+.updatebee-wizard-schedule-field select,
+.updatebee-wizard-schedule-field input[type="time"] {
+	width: 100%;
+	max-width: none;
+	min-height: 44px;
+	padding: 8px 12px;
+	border: 1px solid #dcdcde;
+	border-radius: 10px;
+	background: #fff;
+}
+
+.updatebee-wizard-schedule-help {
+	margin: 8px 0 0;
+	color: #8c8f94;
+	font-size: 12px;
+}
+
+.updatebee-wizard-day-chips {
+	display: grid;
+	grid-template-columns: repeat(7, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.updatebee-wizard-day-chip {
+	min-height: 40px;
+	border: 1px solid #ead7a4;
+	border-radius: 8px;
+	background: #fff8e8;
+	color: #1d2327;
+	cursor: pointer;
+}
+
+.updatebee-wizard-day-chip.is-selected {
+	background: #f8e7b8;
+	border-color: #f0b849;
+	font-weight: 600;
+}
+
+.updatebee-wizard-schedule-footnote {
+	margin: 0;
+	color: #8c8f94;
+	font-size: 13px;
+}
+
 @media screen and (max-width: 782px) {
 
 	.updatebee-wizard {
@@ -508,6 +663,10 @@
 	.updatebee-wizard-selective__group.is-core>div {
 		display: flex;
 		margin: 8px 0;
+	}
+
+	.updatebee-wizard-day-chips {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 	}
 
 	.updatebee-wizard__steps {

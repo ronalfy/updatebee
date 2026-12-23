@@ -103,6 +103,7 @@ declare const updatebeeTools: UpdateBeeTools;
 interface UpdateBeeWizard {
 	loadNonce: string;
 	saveNonce: string;
+	saveSchedulingNonce: string;
 	stepNonce: string;
 	skipNonce: string;
 	completeNonce: string;

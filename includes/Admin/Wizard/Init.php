@@ -129,15 +129,16 @@ class Init {
 			'updatebee-wizard',
 			'updatebeeWizard',
 			array(
-				'loadNonce'     => wp_create_nonce( 'updatebee-wizard-load' ),
-				'saveNonce'     => wp_create_nonce( 'updatebee-wizard-save-policy' ),
-				'stepNonce'     => wp_create_nonce( 'updatebee-wizard-set-step' ),
-				'skipNonce'     => wp_create_nonce( 'updatebee-wizard-skip' ),
-				'completeNonce' => wp_create_nonce( 'updatebee-wizard-complete' ),
-				'initialStep'   => $state['step'],
-				'pluginName'    => Functions::get_plugin_name(),
-				'logoUrl'       => Branding::get_default_logo_url(),
-				'hasCustomName' => '' !== Branding::get_saved_name(),
+				'loadNonce'           => wp_create_nonce( 'updatebee-wizard-load' ),
+				'saveNonce'           => wp_create_nonce( 'updatebee-wizard-save-policy' ),
+				'saveSchedulingNonce' => wp_create_nonce( 'updatebee-wizard-save-scheduling' ),
+				'stepNonce'           => wp_create_nonce( 'updatebee-wizard-set-step' ),
+				'skipNonce'           => wp_create_nonce( 'updatebee-wizard-skip' ),
+				'completeNonce'       => wp_create_nonce( 'updatebee-wizard-complete' ),
+				'initialStep'         => $state['step'],
+				'pluginName'          => Functions::get_plugin_name(),
+				'logoUrl'             => Branding::get_default_logo_url(),
+				'hasCustomName'       => '' !== Branding::get_saved_name(),
 			)
 		);
 	}

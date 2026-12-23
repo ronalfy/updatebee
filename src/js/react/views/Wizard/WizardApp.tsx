@@ -24,11 +24,18 @@ import { ErrorFallback } from '../../components/ErrorBoundary';
 import Loader from '../../components/Loader';
 import PlaceholderStep from './PlaceholderStep';
 import PolicyStep from './PolicyStep';
+import SchedulingStep from './SchedulingStep';
+import {
+	defaultSchedulingValues,
+	hasRunnableDays,
+	normalizeSchedulingValues,
+} from './scheduling-form';
 import WizardChrome from './WizardChrome';
 import {
 	completeWizard,
 	loadWizard,
 	saveWizardPolicy,
+	saveWizardScheduling,
 	setWizardStep,
 	skipWizard,
 } from './wizard-api';
@@ -47,7 +54,22 @@ const defaultFormValues: WizardFormValues = {
 	plugins: [],
 	themes: [],
 	translations: true,
+	scheduling: defaultSchedulingValues(),
 };
+
+/**
+ * Fill missing scheduling values on a loaded wizard form.
+ *
+ * @param form Loaded form values.
+ * @return Form values with scheduling defaults.
+ */
+const normalizeFormValues = (
+	form: WizardFormValues | undefined
+): WizardFormValues => ( {
+	...defaultFormValues,
+	...( form ?? {} ),
+	scheduling: normalizeSchedulingValues( form?.scheduling ),
+} );
 
 /**
  * Convert a hash path to a wizard step.
@@ -73,7 +95,7 @@ const WizardLayout = ( props: {
 } ) => {
 	const { data, onReload } = props;
 	const methods = useForm< WizardFormValues >( {
-		defaultValues: data.form ?? defaultFormValues,
+		defaultValues: normalizeFormValues( data.form ),
 	} );
 	const navigate = useNavigate();
 	const pathname = useRouterState( {
@@ -89,7 +111,7 @@ const WizardLayout = ( props: {
 	const savedStepRef = useRef< WizardStep >( data.wizard.step );
 
 	useEffect( () => {
-		methods.reset( data.form );
+		methods.reset( normalizeFormValues( data.form ) );
 	}, [ data.form, methods ] );
 
 	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
@@ -136,7 +158,7 @@ const WizardLayout = ( props: {
 			window.location.assign( url );
 		} catch {
 			setError(
-				__( 'The wizard could not be skipped. Try again.', 'updatebee' )
+				__( 'The wizard could not be exited. Try again.', 'updatebee' )
 			);
 			setBusy( false );
 		}
@@ -154,6 +176,24 @@ const WizardLayout = ( props: {
 				return;
 			}
 
+			if ( 'scheduling' === currentStep ) {
+				const scheduling = methods.getValues( 'scheduling' );
+				if ( ! hasRunnableDays( scheduling ) ) {
+					setError(
+						__(
+							'Choose at least one day for automatic updates.',
+							'updatebee'
+						)
+					);
+					return;
+				}
+
+				const saved = await saveWizardScheduling( scheduling );
+				rememberStep( saved.wizard.step );
+				await navigate( { to: `/${ saved.wizard.step }` } );
+				return;
+			}
+
 			if ( 'security' === currentStep ) {
 				const url = await completeWizard();
 				window.location.assign( url );
@@ -165,17 +205,28 @@ const WizardLayout = ( props: {
 				await goToStep( next );
 			}
 		} catch {
-			setError(
-				'policy' === currentStep
-					? __(
-							'The update policy could not be saved. Try again.',
-							'updatebee'
-						)
-					: __(
-							'The wizard could not continue. Try again.',
-							'updatebee'
-						)
-			);
+			if ( 'policy' === currentStep ) {
+				setError(
+					__(
+						'The update policy could not be saved. Try again.',
+						'updatebee'
+					)
+				);
+			} else if ( 'scheduling' === currentStep ) {
+				setError(
+					__(
+						'The update schedule could not be saved. Try again.',
+						'updatebee'
+					)
+				);
+			} else {
+				setError(
+					__(
+						'The wizard could not continue. Try again.',
+						'updatebee'
+					)
+				);
+			}
 		} finally {
 			setBusy( false );
 			setContinueBusy( false );
@@ -281,7 +332,17 @@ const WizardApp = () => {
 		const schedulingRoute = createRoute( {
 			getParentRoute: () => rootRoute,
 			path: '/scheduling',
-			component: () => <PlaceholderStep step="scheduling" />,
+			component: () => (
+				<SchedulingStep
+					wpCronStatus={
+						data.wpCronStatus ?? {
+							constantDefined: false,
+							constantValue: null,
+						}
+					}
+					schedulesDiffer={ Boolean( data.schedulesDiffer ) }
+				/>
+			),
 		} );
 
 		const notificationsRoute = createRoute( {

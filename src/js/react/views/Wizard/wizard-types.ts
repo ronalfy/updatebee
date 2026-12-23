@@ -1,6 +1,7 @@
 /**
  * Setup wizard types.
  */
+import type { CronFrequency } from '../Cron/cron-types';
 
 export type WizardStep = 'policy' | 'scheduling' | 'notifications' | 'security';
 
@@ -15,12 +16,27 @@ export type WizardAssetChoice = {
 	locked: boolean;
 };
 
+export type WizardSchedulingValues = {
+	schedule: CronFrequency;
+	day: string;
+	week: string;
+	startTime: string;
+	dayNum: string;
+	daysList: number[];
+};
+
+export type WizardWpCronStatus = {
+	constantDefined: boolean;
+	constantValue: boolean | null;
+};
+
 export type WizardFormValues = {
 	policy: WizardPolicy;
 	core: WizardCore;
 	plugins: string[];
 	themes: string[];
 	translations: boolean;
+	scheduling: WizardSchedulingValues;
 };
 
 export type WizardState = {
@@ -33,6 +49,8 @@ export type WizardScreenData = {
 	plugins: WizardAssetChoice[];
 	themes: WizardAssetChoice[];
 	showTranslations: boolean;
+	schedulesDiffer: boolean;
+	wpCronStatus: WizardWpCronStatus;
 	wizard: WizardState;
 };
 
