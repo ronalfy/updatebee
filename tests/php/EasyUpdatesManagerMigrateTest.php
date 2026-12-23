@@ -101,19 +101,19 @@ class EasyUpdatesManagerMigrateTest extends TestCase {
 				return $this->cron_events;
 			}
 		);
-		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
-			function ( $hook ) {
-				foreach ( $this->cron_events as $timestamp => $hooks ) {
-					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
-						unset( $this->cron_events[ $timestamp ][ $hook ] );
-						if ( array() === $this->cron_events[ $timestamp ] ) {
-							unset( $this->cron_events[ $timestamp ] );
-						}
+		$clear_hook = function ( $hook ) {
+			foreach ( $this->cron_events as $timestamp => $hooks ) {
+				if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+					unset( $this->cron_events[ $timestamp ][ $hook ] );
+					if ( array() === $this->cron_events[ $timestamp ] ) {
+						unset( $this->cron_events[ $timestamp ] );
 					}
 				}
-				return true;
 			}
-		);
+			return true;
+		};
+		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias( $clear_hook );
+		MonkeyFunctions\when( 'wp_unschedule_hook' )->alias( $clear_hook );
 		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
 			function ( $timestamp, $schedule, $hook, $args = array() ) {
 				if ( ! is_array( $args ) ) {

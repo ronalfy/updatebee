@@ -2190,25 +2190,25 @@ class PolicyTransferTest extends TestCase {
 				return gmdate( (string) $format, $timestamp );
 			}
 		);
-		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias(
-			static function ( $hook ) use ( $test ) {
-				if ( $test->clear_hook_failures_remaining > 0 ) {
-					--$test->clear_hook_failures_remaining;
-					return false;
-				}
+		$clear_hook = static function ( $hook ) use ( $test ) {
+			if ( $test->clear_hook_failures_remaining > 0 ) {
+				--$test->clear_hook_failures_remaining;
+				return false;
+			}
 
-				foreach ( $test->cron_events as $timestamp => $hooks ) {
-					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
-						unset( $test->cron_events[ $timestamp ][ $hook ] );
-						if ( array() === $test->cron_events[ $timestamp ] ) {
-							unset( $test->cron_events[ $timestamp ] );
-						}
+			foreach ( $test->cron_events as $timestamp => $hooks ) {
+				if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+					unset( $test->cron_events[ $timestamp ][ $hook ] );
+					if ( array() === $test->cron_events[ $timestamp ] ) {
+						unset( $test->cron_events[ $timestamp ] );
 					}
 				}
-
-				return 1;
 			}
-		);
+
+			return 1;
+		};
+		MonkeyFunctions\when( 'wp_clear_scheduled_hook' )->alias( $clear_hook );
+		MonkeyFunctions\when( 'wp_unschedule_hook' )->alias( $clear_hook );
 		MonkeyFunctions\when( '_get_cron_array' )->alias(
 			static function () use ( $test ) {
 				return $test->cron_events;

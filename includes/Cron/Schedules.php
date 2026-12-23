@@ -224,7 +224,7 @@ class Schedules {
 	 */
 	public static function set_cron_events( array $options, string $action ): bool {
 		self::$last_scheduled_timestamp = null;
-		$cleared                        = wp_clear_scheduled_hook( $action );
+		$cleared                        = wp_unschedule_hook( $action );
 		if ( false === $cleared ) {
 			return false;
 		}

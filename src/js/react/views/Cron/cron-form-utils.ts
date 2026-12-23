@@ -56,6 +56,7 @@ export const defaultCronScheduleValues = (): CronScheduleFormValues => ( {
 	timestamp: 0,
 	crontabEquivalent: '',
 	crontabCommands: [],
+	scheduleApplied: true,
 } );
 
 /**
@@ -108,6 +109,7 @@ export const mapPayloadToFormValues = (
 				? payload.crontab_equivalent
 				: '',
 		crontabCommands: mapCrontabCommands( payload ),
+		scheduleApplied: false !== payload.schedule_applied,
 	};
 };
 

@@ -174,7 +174,9 @@ class Init {
 	public static function schedule_update_checks(): void {
 		wp_schedule_single_event( time(), 'wp_update_plugins' );
 		wp_schedule_single_event( time(), 'wp_update_themes' );
-		wp_schedule_single_event( time(), 'wp_version_check', array( array(), true ) );
+		// Empty args share WordPress's wp_version_check identity. Extra args
+		// create a second recurring event that a later save cannot clear.
+		wp_schedule_single_event( time(), 'wp_version_check' );
 	}
 
 	/**

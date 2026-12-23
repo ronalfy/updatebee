@@ -64,12 +64,14 @@ const CronScheduleForm = ( props: CronScheduleFormProps ) => {
 				? payload.crontab_equivalent
 				: '';
 		const crontabCommands = mapCrontabCommands( payload );
+		const scheduleApplied = false !== payload.schedule_applied;
 		setValues( ( current ) => ( {
 			...current,
 			datetime,
 			timestamp,
 			crontabEquivalent,
 			crontabCommands,
+			scheduleApplied,
 		} ) );
 	};
 
@@ -136,6 +138,11 @@ const CronScheduleForm = ( props: CronScheduleFormProps ) => {
 					}
 				>
 					{ nextRun }
+				</p>
+			) }
+			{ ! values.scheduleApplied && (
+				<p className="updatebee-cron-unapplied-notice">
+					{ __( 'Save scheduling to apply this time.', 'updatebee' ) }
 				</p>
 			) }
 			<div className="updatebee-cron-form-actions">

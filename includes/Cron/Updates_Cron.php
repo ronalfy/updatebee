@@ -461,7 +461,7 @@ class Updates_Cron {
 	 * @param array<int, mixed> $events Previous events.
 	 */
 	private static function restore_hook_events( string $hook, array $events ): void {
-		wp_clear_scheduled_hook( $hook );
+		wp_unschedule_hook( $hook );
 		foreach ( $events as $event ) {
 			$timestamp = (int) $event['timestamp'];
 			$schedule  = (string) $event['schedule'];
@@ -498,7 +498,7 @@ class Updates_Cron {
 	 * @param string $context plugins|themes|core.
 	 */
 	public static function clear_cron( string $context ): void {
-		wp_clear_scheduled_hook( self::get_cron_hook( $context ) );
+		wp_unschedule_hook( self::get_cron_hook( $context ) );
 	}
 
 	/**
@@ -586,6 +586,44 @@ class Updates_Cron {
 	}
 
 	/**
+	 * Earliest queued event for a hook, including every argument list.
+	 *
+	 * @param string $hook Cron hook.
+	 * @return array{timestamp: int, schedule: string, args: array<int, mixed>}|null Event row, or null when none are queued.
+	 */
+	private static function next_hook_event( string $hook ): ?array {
+		$events = self::snapshot_hook_events( $hook );
+		if ( array() === $events ) {
+			return null;
+		}
+
+		usort(
+			$events,
+			static function ( array $left, array $right ): int {
+				if ( $left['timestamp'] === $right['timestamp'] ) {
+					return 0;
+				}
+
+				return $left['timestamp'] < $right['timestamp'] ? -1 : 1;
+			}
+		);
+
+		return $events[0];
+	}
+
+	/**
+	 * Site-local clock for a queued timestamp.
+	 *
+	 * @param int $timestamp Unix timestamp.
+	 * @return string Clock in H:i form.
+	 */
+	private static function local_clock( int $timestamp ): string {
+		$clock = get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $timestamp ), 'H:i' ); // phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
+
+		return is_string( $clock ) && '' !== $clock ? $clock : '00:00';
+	}
+
+	/**
 	 * Build API payload for admin UI (options + next run).
 	 *
 	 * @param string $context plugins|themes|core.
@@ -593,8 +631,19 @@ class Updates_Cron {
 	 */
 	public static function get_schedule_payload( string $context ): array {
 		$options = self::get_cron_options( $context );
+		$applied = self::saved_event_is_queued( $context );
+		$live    = self::next_hook_event( self::get_cron_hook( $context ) );
 
-		$next_cron = self::get_next_cron_event( $context );
+		if ( ! $applied && null !== $live ) {
+			$options['start_time'] = self::local_clock( $live['timestamp'] );
+			if ( 'twicedaily' === $live['schedule'] || '' === $live['schedule'] ) {
+				$options['schedule'] = 'twelve-hours';
+			} elseif ( str_starts_with( $live['schedule'], 'updatebee-' ) ) {
+				$options['schedule'] = substr( $live['schedule'], strlen( 'updatebee-' ) );
+			}
+		}
+
+		$next_cron = null !== $live ? $live['timestamp'] : false;
 		if ( false === $next_cron || 0 === $next_cron ) {
 			$preview = Schedules::calculate_next_event( $options, true );
 			if ( $preview > 0 ) {
@@ -611,6 +660,8 @@ class Updates_Cron {
 			$payload['timestamp'] = 0;
 			$payload['datetime']  = '';
 		}
+
+		$payload['schedule_applied'] = $applied;
 
 		$cron_hook = self::get_cron_hook( $context );
 

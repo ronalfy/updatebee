@@ -29,7 +29,7 @@ const CronScheduleTab = ( props: CronScheduleTabProps ) => {
 					</Card.Title>
 					<p className="description">
 						{ __(
-							'Modify when update cron schedules are run. This is useful if you would like updates to run during off-peak hours.',
+							'Plugin and theme schedules control when WordPress checks for those updates. The core schedule also starts automatic plugin, theme, and core installs. Use that time for off-peak update runs.',
 							'updatebee'
 						) }
 					</p>
@@ -62,9 +62,12 @@ const CronScheduleTab = ( props: CronScheduleTabProps ) => {
 			/>
 			<CronScheduleCard
 				slug="core_updates"
-				title={ __( 'Core updates', 'updatebee' ) }
+				title={ __(
+					'Core updates and automatic installs',
+					'updatebee'
+				) }
 				description={ __(
-					'Schedule when WordPress checks for core updates.',
+					'Schedule when WordPress checks for core updates and starts automatic plugin, theme, and core installs. Days selected here apply to core auto-updates. Plugin and theme installs follow their own weekday lists.',
 					'updatebee'
 				) }
 				onNotify={ onNotify }

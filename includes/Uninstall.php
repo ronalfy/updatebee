@@ -220,7 +220,7 @@ class Uninstall {
 				continue;
 			}
 
-			wp_clear_scheduled_hook( $hook );
+			wp_unschedule_hook( $hook );
 		}
 	}
 

@@ -32,6 +32,7 @@ export type CronScheduleFormValues = {
 	timestamp: number;
 	crontabEquivalent: string;
 	crontabCommands: CronCrontabCommand[];
+	scheduleApplied: boolean;
 };
 
 export type CronSchedulePayload = {
@@ -45,4 +46,5 @@ export type CronSchedulePayload = {
 	timestamp?: number;
 	crontab_equivalent?: string;
 	crontab_commands?: CronCrontabCommand[];
+	schedule_applied?: boolean;
 };
