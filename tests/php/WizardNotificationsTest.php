@@ -9,6 +9,7 @@ namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
 use UpdateBee\Admin\Wizard\Notifications;
+use UpdateBee\Admin\Wizard\State;
 use UpdateBee\Emails\Email_Failures;
 use UpdateBee\Emails\Email_Successes;
 use UpdateBee\Emails\Email_Updates_Available;
@@ -23,6 +24,7 @@ class WizardNotificationsTest extends TestCase {
 	 * Reset the options cache after each test.
 	 */
 	protected function tearDown(): void {
+		State::flush_cache();
 		Options::flush_cache();
 		parent::tearDown();
 	}
@@ -51,6 +53,36 @@ class WizardNotificationsTest extends TestCase {
 	}
 
 	/**
+	 * Saving Policy must not flip first-run notification defaults after a reload.
+	 */
+	public function test_first_run_keeps_core_emails_off_after_policy_save(): void {
+		$this->stub_option_reads(
+			array(
+				'admin_email'       => 'admin@example.com',
+				'updatebee_options' => array(
+					'enable_core_emails'    => true,
+					'fatal_error_detection' => true,
+				),
+				'updatebee_wizard'  => array(
+					'status'   => 'in_progress',
+					'step'     => 'notifications',
+					'furthest' => 'notifications',
+					'fresh'    => true,
+				),
+			)
+		);
+
+		$current = Notifications::current_form();
+
+		$this->assertFalse( $current['form']['coreEmails'] );
+		$this->assertTrue( $current['form']['fatals'] );
+		$this->assertFalse( $current['form']['successes'] );
+		$this->assertFalse( $current['form']['failures'] );
+		$this->assertFalse( $current['form']['available'] );
+		$this->assertSame( array( 'admin@example.com' ), $current['form']['recipients'] );
+	}
+
+	/**
 	 * Saved core and fatal settings load even when no report rows exist.
 	 */
 	public function test_saved_core_and_fatal_settings_load_without_report_rows(): void {
@@ -74,6 +106,34 @@ class WizardNotificationsTest extends TestCase {
 		$this->assertFalse( $current['form']['failures'] );
 		$this->assertFalse( $current['form']['fatals'] );
 		$this->assertFalse( $current['form']['available'] );
+	}
+
+	/**
+	 * Relaunching the wizard on an existing site still loads saved core emails.
+	 */
+	public function test_relaunched_wizard_loads_saved_core_emails_without_report_rows(): void {
+		$this->stub_option_reads(
+			array(
+				'admin_email'       => 'admin@example.com',
+				'updatebee_options' => array(
+					'enable_core_emails'     => true,
+					'fatal_error_detection'  => false,
+					'fatal_email_recipients' => array( 'ops@example.com' ),
+				),
+				'updatebee_wizard'  => array(
+					'status'   => 'in_progress',
+					'step'     => 'notifications',
+					'furthest' => 'notifications',
+					'fresh'    => false,
+				),
+			)
+		);
+
+		$current = Notifications::current_form();
+
+		$this->assertTrue( $current['form']['coreEmails'] );
+		$this->assertFalse( $current['form']['fatals'] );
+		$this->assertSame( array( 'ops@example.com' ), $current['form']['recipients'] );
 	}
 
 	/**
@@ -311,6 +371,8 @@ class WizardNotificationsTest extends TestCase {
 	 * @param array<string, mixed> $options Stored site options.
 	 */
 	private function stub_option_reads( array $options ): void {
+		State::flush_cache();
+		Options::flush_cache();
 		$this->stub_sanitize_helpers();
 		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(
@@ -377,6 +439,8 @@ class WizardNotificationsTest extends TestCase {
 	 * @param array<string, mixed> $state Mutable option and queue state.
 	 */
 	private function stub_storage( array &$state ): void {
+		State::flush_cache();
+		Options::flush_cache();
 		$this->stub_sanitize_helpers();
 		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
 		MonkeyFunctions\when( 'get_option' )->alias(

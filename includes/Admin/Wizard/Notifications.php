@@ -64,14 +64,16 @@ class Notifications {
 	/**
 	 * Current Step 3 form values.
 	 *
-	 * A fresh install with no saved report options starts on plugin defaults,
-	 * except WordPress core emails, which start Off. Saved core and fatal
-	 * settings load even when report rows have never been written.
+	 * A first-run wizard with no saved report options starts on plugin defaults,
+	 * except WordPress core emails, which start Off. Those defaults stay in
+	 * place after Policy writes updatebee_options, until notification choices
+	 * are saved. Existing sites load stored core and fatal settings even when
+	 * report rows have never been written.
 	 *
 	 * @return array{form: array<string, mixed>, recipientsDiffer: bool} Form values and mismatch flag.
 	 */
 	public static function current_form(): array {
-		if ( ! self::has_saved_reports() && State::is_fresh_install() ) {
+		if ( self::should_use_wizard_defaults() ) {
 			return array(
 				'form'             => self::wizard_defaults(),
 				'recipientsDiffer' => false,
@@ -374,6 +376,23 @@ class Notifications {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Whether the Notifications screen should start on wizard defaults.
+	 *
+	 * @return bool True when notification choices have not been saved yet.
+	 */
+	private static function should_use_wizard_defaults(): bool {
+		if ( self::has_saved_reports() ) {
+			return false;
+		}
+
+		if ( State::is_fresh_install() ) {
+			return true;
+		}
+
+		return State::is_in_progress() && State::started_fresh();
 	}
 
 	/**

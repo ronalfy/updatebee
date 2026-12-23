@@ -40,6 +40,57 @@ class WizardStateTest extends TestCase {
 
 		$this->assertTrue( State::is_fresh_install() );
 		$this->assertTrue( State::should_force_wizard() );
+		$this->assertFalse( State::started_fresh() );
+	}
+
+	/**
+	 * Starting the wizard on a fresh install records that first run.
+	 */
+	public function test_start_records_a_fresh_install_run(): void {
+		$this->stub_state_helpers();
+
+		State::start( 'policy' );
+
+		$this->assertTrue( State::started_fresh() );
+		$this->assertTrue( State::get()['fresh'] );
+
+		$this->site_options['updatebee_options'] = array(
+			'major_auto_updates' => 'on',
+		);
+		State::set_step( 'notifications' );
+
+		$this->assertFalse( State::is_fresh_install() );
+		$this->assertTrue( State::started_fresh() );
+		$this->assertTrue( $this->site_options['updatebee_wizard']['fresh'] );
+	}
+
+	/**
+	 * Relaunching the wizard on an existing site does not mark a first run.
+	 */
+	public function test_start_on_existing_settings_is_not_a_fresh_run(): void {
+		$this->stub_state_helpers();
+		$this->site_options['updatebee_options'] = array(
+			'enable_core_emails' => true,
+		);
+
+		State::start( 'policy' );
+
+		$this->assertFalse( State::started_fresh() );
+		$this->assertFalse( State::get()['fresh'] );
+	}
+
+	/**
+	 * Stored rows without a fresh flag are treated as relaunched sites.
+	 */
+	public function test_missing_fresh_flag_defaults_to_false(): void {
+		$this->stub_state_helpers();
+		$this->site_options['updatebee_wizard'] = array(
+			'status' => 'in_progress',
+			'step'   => 'notifications',
+		);
+
+		$this->assertFalse( State::started_fresh() );
+		$this->assertFalse( State::get()['fresh'] );
 	}
 
 	/**

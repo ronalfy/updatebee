@@ -69,7 +69,7 @@ class State {
 	/**
 	 * Cached wizard state.
 	 *
-	 * @var array{status: string, step: string, furthest: string}|null
+	 * @var array{status: string, step: string, furthest: string, fresh: bool}|null
 	 */
 	private static $state = null;
 
@@ -84,8 +84,9 @@ class State {
 	 * Current wizard state.
 	 *
 	 * Existing rows without a furthest step use the current step.
+	 * Existing rows without a fresh flag are treated as relaunched sites.
 	 *
-	 * @return array{status: string, step: string, furthest: string} Stored or default state.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool} Stored or default state.
 	 */
 	public static function get(): array {
 		if ( is_array( self::$state ) ) {
@@ -104,6 +105,7 @@ class State {
 			'status'   => self::sanitize_status( $stored['status'] ?? self::STATUS_PENDING ),
 			'step'     => $step,
 			'furthest' => self::later_step( $furthest, $step ),
+			'fresh'    => ! empty( $stored['fresh'] ),
 		);
 
 		return self::$state;
@@ -118,6 +120,18 @@ class State {
 		$stored = get_site_option( Options::OPTIONS_KEY, false );
 
 		return false === $stored || null === $stored;
+	}
+
+	/**
+	 * Whether this wizard run started before UpdateBee settings existed.
+	 *
+	 * Policy saves create updatebee_options, so later steps cannot rely on
+	 * is_fresh_install() alone.
+	 *
+	 * @return bool True when the current wizard run began on a fresh install.
+	 */
+	public static function started_fresh(): bool {
+		return ! empty( self::get()['fresh'] );
 	}
 
 	/**
@@ -161,12 +175,12 @@ class State {
 	 * Starting resets both the resume step and the furthest unlocked step.
 	 *
 	 * @param string $step Wizard step.
-	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool}|null Saved state, or null on failure.
 	 */
 	public static function start( string $step = 'policy' ) {
 		$step = self::sanitize_step( $step );
 
-		return self::save( self::STATUS_IN_PROGRESS, $step, $step );
+		return self::save( self::STATUS_IN_PROGRESS, $step, $step, self::is_fresh_install() );
 	}
 
 	/**
@@ -175,7 +189,7 @@ class State {
 	 * Visiting an earlier step keeps the furthest unlocked step.
 	 *
 	 * @param string $step Wizard step.
-	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool}|null Saved state, or null on failure.
 	 */
 	public static function set_step( string $step ) {
 		$current = self::get();
@@ -184,25 +198,26 @@ class State {
 		return self::save(
 			self::STATUS_IN_PROGRESS,
 			$step,
-			self::later_step( $current['furthest'], $step )
+			self::later_step( $current['furthest'], $step ),
+			! empty( $current['fresh'] )
 		);
 	}
 
 	/**
 	 * Mark the wizard skipped.
 	 *
-	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool}|null Saved state, or null on failure.
 	 */
 	public static function skip() {
 		$current = self::get();
 
-		return self::save( self::STATUS_SKIPPED, $current['step'], $current['furthest'] );
+		return self::save( self::STATUS_SKIPPED, $current['step'], $current['furthest'], ! empty( $current['fresh'] ) );
 	}
 
 	/**
 	 * Mark the wizard completed.
 	 *
-	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool}|null Saved state, or null on failure.
 	 */
 	public static function complete() {
 		$current = self::get();
@@ -210,7 +225,8 @@ class State {
 		return self::save(
 			self::STATUS_COMPLETED,
 			'security',
-			self::later_step( $current['furthest'], 'security' )
+			self::later_step( $current['furthest'], 'security' ),
+			! empty( $current['fresh'] )
 		);
 	}
 
@@ -279,15 +295,17 @@ class State {
 	 * @param string $status   Wizard status.
 	 * @param string $step     Current wizard step.
 	 * @param string $furthest Furthest unlocked step.
-	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
+	 * @param bool   $fresh    Whether this run started on a fresh install.
+	 * @return array{status: string, step: string, furthest: string, fresh: bool}|null Saved state, or null on failure.
 	 */
-	private static function save( string $status, string $step, string $furthest ) {
+	private static function save( string $status, string $step, string $furthest, bool $fresh ) {
 		$step     = self::sanitize_step( $step );
 		$furthest = self::later_step( self::sanitize_step( $furthest ), $step );
 		$state    = array(
 			'status'   => self::sanitize_status( $status ),
 			'step'     => $step,
 			'furthest' => $furthest,
+			'fresh'    => $fresh,
 		);
 
 		$saved = update_site_option( self::OPTION_KEY, $state );
