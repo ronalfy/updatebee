@@ -1,5 +1,5 @@
 /**
- * Upcoming plugin and theme updates.
+ * Upcoming plugin, theme, and translation updates.
  */
 import {
 	Notice,
@@ -103,7 +103,7 @@ type ScheduleMoment = RunMoment & {
 export type UpcomingItem = {
 	RowId: string;
 	Id: string;
-	Type: 'plugin' | 'theme';
+	Type: 'plugin' | 'theme' | 'translation';
 	Name: string;
 	TypeLabel: string;
 	FromVersion: string;
@@ -118,11 +118,15 @@ export type UpcomingItem = {
 	Blocked: boolean;
 	Skipped: boolean;
 	CanUpdate: boolean;
+	CanDefer?: boolean;
 	SkipNonce: string;
 	BlockNonce: string;
 	UpdateNonce: string;
 	HasChangelog?: boolean;
 	ChangelogNonce?: string;
+	PackType?: string;
+	PackSlug?: string;
+	Language?: string;
 };
 
 type LastRun = RunMoment & {
@@ -189,7 +193,7 @@ const defaultView: View = {
 	},
 };
 
-const fieldIds = defaultView.fields ?? [];
+const fieldIds = [ 'Type', ...( defaultView.fields ?? [] ) ];
 
 const SKIPPED_READINESS = [ 'skipped', 'patch_held' ];
 
@@ -246,8 +250,32 @@ const UpcomingDataViews = ( props: { searchLabel: string } ) => {
  *
  * @param item Upcoming row.
  */
-const versionLabel = ( item: UpcomingItem ): string =>
-	`${ item.FromVersion } → ${ item.ToVersion }`;
+const versionLabel = ( item: UpcomingItem ): string => {
+	if ( 'translation' === item.Type ) {
+		return item.ToVersion;
+	}
+
+	return `${ item.FromVersion } → ${ item.ToVersion }`;
+};
+
+/**
+ * Name shown in the updates table.
+ *
+ * Translation packs share the plugin or theme name, so the prefix keeps them distinct when the cell is truncated.
+ *
+ * @param item Upcoming row.
+ */
+const displayName = ( item: UpcomingItem ): string => {
+	if ( 'translation' === item.Type ) {
+		return sprintf(
+			/* translators: %s: plugin, theme, or WordPress name and locale. */
+			__( 'Translation: %s', 'updatebee' ),
+			item.Name
+		);
+	}
+
+	return item.Name;
+};
 
 /**
  * Status line for a readiness bucket.
@@ -341,10 +369,12 @@ const ScheduleCell = ( props: { item: UpcomingItem } ) => {
 	const installs = momentLabel( item.InstallsAt );
 	const available = momentLabel( item.AvailableAt );
 
-	const label =
-		'halted' === readiness && item.Schedule
-			? item.Schedule
-			: readinessLabel( readiness );
+	let label = readinessLabel( readiness );
+	if ( 'halted' === readiness && item.Schedule ) {
+		label = item.Schedule;
+	} else if ( 'translation' === item.Type && 'skipped' === readiness ) {
+		label = __( 'Deferred', 'updatebee' );
+	}
 
 	return (
 		<div className="updatebee-upcoming-schedule">
@@ -959,6 +989,25 @@ const UpcomingUpdates = () => {
 
 	const onSkip = useCallback(
 		( item: UpcomingItem ) => {
+			if ( 'translation' === item.Type ) {
+				runAction(
+					'updatebee_defer_translation',
+					{
+						nonce: item.SkipNonce,
+						pack_type: item.PackType,
+						pack_slug: item.PackSlug,
+						language: item.Language,
+						version: item.ToVersion,
+						enabled: ! item.Skipped,
+					},
+					__(
+						'The translation update could not be deferred.',
+						'updatebee'
+					)
+				);
+				return;
+			}
+
 			const action =
 				'plugin' === item.Type
 					? 'updatebee_skip_plugin_version'
@@ -1006,6 +1055,21 @@ const UpcomingUpdates = () => {
 
 	const onUpdate = useCallback(
 		( item: UpcomingItem ) => {
+			if ( 'translation' === item.Type ) {
+				runAction(
+					'updatebee_update_translation',
+					{
+						nonce: item.UpdateNonce,
+						pack_type: item.PackType,
+						pack_slug: item.PackSlug,
+						language: item.Language,
+						version: item.ToVersion,
+					},
+					__( 'Translation could not be updated.', 'updatebee' )
+				);
+				return;
+			}
+
 			const action =
 				'plugin' === item.Type
 					? 'updatebee_update_plugin'
@@ -1050,14 +1114,42 @@ const UpcomingUpdates = () => {
 					operators: [ 'contains' ],
 				},
 				getValue: ( { item } ) =>
-					`${ item.Name } ${ item.TypeLabel }`.trim(),
+					`${ displayName( item ) } ${ item.TypeLabel }`.trim(),
 				render: ( { item } ) => (
-					<Tooltip text={ item.Name }>
+					<Tooltip text={ displayName( item ) }>
 						<Truncate ellipsizeMode="tail" limit={ 35 }>
-							{ item.Name }
+							{ displayName( item ) }
 						</Truncate>
 					</Tooltip>
 				),
+			},
+			{
+				id: 'Type',
+				type: 'text',
+				label: __( 'Type', 'updatebee' ),
+				enableGlobalSearch: false,
+				enableHiding: true,
+				enableSorting: true,
+				filterBy: {
+					operators: [ 'is', 'isAny' ],
+					isPrimary: true,
+				},
+				elements: [
+					{
+						value: 'plugin',
+						label: __( 'Plugin', 'updatebee' ),
+					},
+					{
+						value: 'theme',
+						label: __( 'Theme', 'updatebee' ),
+					},
+					{
+						value: 'translation',
+						label: __( 'Translation', 'updatebee' ),
+					},
+				],
+				getValue: ( { item } ) => item.Type,
+				render: ( { item } ) => item.TypeLabel,
 			},
 			{
 				id: 'Version',
@@ -1507,7 +1599,7 @@ const UpcomingUpdates = () => {
 						<p>
 							{ 0 === items.length
 								? __(
-										'No plugin or theme updates are available.',
+										'No plugin, theme, or translation updates are available.',
 										'updatebee'
 									)
 								: __(
@@ -1542,7 +1634,9 @@ const UpcomingUpdates = () => {
 			/>
 			<ChangelogModal
 				target={
-					changelogItem && changelogItem.ChangelogNonce
+					changelogItem &&
+					changelogItem.ChangelogNonce &&
+					'translation' !== changelogItem.Type
 						? {
 								kind: changelogItem.Type,
 								id: changelogItem.Id,
