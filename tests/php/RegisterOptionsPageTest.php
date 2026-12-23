@@ -21,7 +21,7 @@ class RegisterOptionsPageTest extends TestCase {
 	 */
 	protected function tearDown(): void {
 		Options::flush_cache();
-		unset( $GLOBALS['submenu'] );
+		unset( $GLOBALS['submenu'], $GLOBALS['title'] ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clears menu and title fixtures.
 		parent::tearDown();
 	}
 
@@ -110,6 +110,32 @@ class RegisterOptionsPageTest extends TestCase {
 			'index.php',
 			Register_Options_Page::parent_file_for_page( 'index.php', 'updatebee' )
 		);
+	}
+
+	/**
+	 * UpdateBee screens get a title even after the menu slug is rewritten.
+	 */
+	public function test_updatebee_screens_receive_an_admin_page_title(): void {
+		$this->stub_menu_environment( true, 'upcoming' );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seeds the title WordPress would otherwise leave empty.
+		$GLOBALS['title'] = '';
+
+		Register_Options_Page::assign_admin_page_title( 'updatebee' );
+
+		$this->assertSame( 'UpdateBee', $GLOBALS['title'] );
+	}
+
+	/**
+	 * Other admin screens keep whatever title WordPress already resolved.
+	 */
+	public function test_other_screens_keep_their_admin_page_title(): void {
+		$this->stub_menu_environment( true, 'upcoming' );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Seeds a title from another admin screen.
+		$GLOBALS['title'] = 'Network Settings';
+
+		Register_Options_Page::assign_admin_page_title( '' );
+
+		$this->assertSame( 'Network Settings', $GLOBALS['title'] );
 	}
 
 	/**
