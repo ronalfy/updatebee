@@ -1,0 +1,377 @@
+/**
+ * Setup wizard shell with hash-routed steps.
+ */
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from '@wordpress/element';
+import { __ } from '@wordpress/i18n';
+import { FormProvider, useForm } from 'react-hook-form';
+import {
+	Outlet,
+	RouterProvider,
+	createHashHistory,
+	createRootRoute,
+	createRoute,
+	createRouter,
+	useNavigate,
+	useRouterState,
+} from '@tanstack/react-router';
+import { ErrorFallback } from '../../components/ErrorBoundary';
+import Loader from '../../components/Loader';
+import PlaceholderStep from './PlaceholderStep';
+import PolicyStep from './PolicyStep';
+import WizardChrome from './WizardChrome';
+import {
+	completeWizard,
+	loadWizard,
+	saveWizardPolicy,
+	setWizardStep,
+	skipWizard,
+} from './wizard-api';
+import {
+	WIZARD_STEPS,
+	isWizardStep,
+	type WizardAssetChoice,
+	type WizardFormValues,
+	type WizardScreenData,
+	type WizardStep,
+} from './wizard-types';
+
+const defaultFormValues: WizardFormValues = {
+	policy: 'all',
+	core: 'minor',
+	plugins: [],
+	themes: [],
+	translations: true,
+};
+
+/**
+ * Convert a hash path to a wizard step.
+ *
+ * @param pathname Router pathname.
+ * @return Wizard step.
+ */
+const stepFromPath = ( pathname: string ): WizardStep => {
+	const step = pathname.replace( /^\//, '' );
+	return isWizardStep( step ) ? step : 'policy';
+};
+
+/**
+ * Wizard layout: header, stepper, step body, and footer actions.
+ *
+ * @param props          Layout props.
+ * @param props.data     Loaded wizard data.
+ * @param props.onReload Reload handler.
+ */
+const WizardLayout = ( props: {
+	data: WizardScreenData;
+	onReload: () => void;
+} ) => {
+	const { data, onReload } = props;
+	const methods = useForm< WizardFormValues >( {
+		defaultValues: data.form ?? defaultFormValues,
+	} );
+	const navigate = useNavigate();
+	const pathname = useRouterState( {
+		select: ( state ) => state.location.pathname,
+	} );
+	const currentStep = stepFromPath( pathname );
+	const [ busy, setBusy ] = useState( false );
+	const [ continueBusy, setContinueBusy ] = useState( false );
+	const [ error, setError ] = useState( '' );
+	const [ wizardStep, setWizardStepState ] = useState< WizardStep >(
+		data.wizard.step
+	);
+	const savedStepRef = useRef< WizardStep >( data.wizard.step );
+
+	useEffect( () => {
+		methods.reset( data.form );
+	}, [ data.form, methods ] );
+
+	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
+
+	const rememberStep = useCallback( ( step: WizardStep ) => {
+		savedStepRef.current = step;
+		setWizardStepState( step );
+	}, [] );
+
+	useEffect( () => {
+		const furthest = WIZARD_STEPS.indexOf( savedStepRef.current );
+		if ( currentIndex > furthest ) {
+			void navigate( { to: `/${ savedStepRef.current }` } );
+		}
+	}, [ currentIndex, navigate ] );
+
+	const goToStep = useCallback(
+		async ( step: WizardStep ) => {
+			setBusy( true );
+			setError( '' );
+			try {
+				const saved = await setWizardStep( step );
+				rememberStep( saved.step );
+				await navigate( { to: `/${ saved.step }` } );
+			} catch {
+				setError(
+					__(
+						'The wizard step could not be saved. Try again.',
+						'updatebee'
+					)
+				);
+			} finally {
+				setBusy( false );
+			}
+		},
+		[ navigate, rememberStep ]
+	);
+
+	const handleSkip = useCallback( async () => {
+		setBusy( true );
+		setError( '' );
+		try {
+			const url = await skipWizard();
+			window.location.assign( url );
+		} catch {
+			setError(
+				__( 'The wizard could not be skipped. Try again.', 'updatebee' )
+			);
+			setBusy( false );
+		}
+	}, [] );
+
+	const handleContinue = useCallback( async () => {
+		setBusy( true );
+		setContinueBusy( true );
+		setError( '' );
+		try {
+			if ( 'policy' === currentStep ) {
+				const saved = await saveWizardPolicy( methods.getValues() );
+				rememberStep( saved.wizard.step );
+				await navigate( { to: `/${ saved.wizard.step }` } );
+				return;
+			}
+
+			if ( 'security' === currentStep ) {
+				const url = await completeWizard();
+				window.location.assign( url );
+				return;
+			}
+
+			const next = WIZARD_STEPS[ currentIndex + 1 ];
+			if ( next ) {
+				await goToStep( next );
+			}
+		} catch {
+			setError(
+				'policy' === currentStep
+					? __(
+							'The update policy could not be saved. Try again.',
+							'updatebee'
+						)
+					: __(
+							'The wizard could not continue. Try again.',
+							'updatebee'
+						)
+			);
+		} finally {
+			setBusy( false );
+			setContinueBusy( false );
+		}
+	}, [
+		currentIndex,
+		currentStep,
+		goToStep,
+		methods,
+		navigate,
+		rememberStep,
+	] );
+
+	return (
+		<FormProvider { ...methods }>
+			<WizardChrome
+				currentStep={ currentStep }
+				savedStep={ wizardStep }
+				busy={ busy }
+				continueBusy={ continueBusy }
+				onSkip={ () => {
+					void handleSkip();
+				} }
+				onStepSelect={ ( step ) => {
+					void goToStep( step );
+				} }
+				onBack={ () => {
+					const previous = WIZARD_STEPS[ currentIndex - 1 ];
+					if ( previous ) {
+						void goToStep( previous );
+					}
+				} }
+				onContinue={ () => {
+					void handleContinue();
+				} }
+				onReload={ onReload }
+			>
+				{ error && (
+					<p className="updatebee-wizard__error" role="alert">
+						{ error }
+					</p>
+				) }
+				<Outlet />
+			</WizardChrome>
+		</FormProvider>
+	);
+};
+
+/**
+ * Load wizard data, then mount the hash router.
+ */
+const WizardApp = () => {
+	const [ data, setData ] = useState< WizardScreenData | null >( null );
+	const [ loadError, setLoadError ] = useState( false );
+	const [ loadAttempt, setLoadAttempt ] = useState( 0 );
+
+	const reload = useCallback( () => {
+		setLoadAttempt( ( attempt ) => attempt + 1 );
+	}, [] );
+
+	useEffect( () => {
+		let cancelled = false;
+		setLoadError( false );
+
+		loadWizard()
+			.then( ( payload ) => {
+				if ( ! cancelled ) {
+					setData( payload );
+				}
+			} )
+			.catch( () => {
+				if ( ! cancelled ) {
+					setLoadError( true );
+				}
+			} );
+
+		return () => {
+			cancelled = true;
+		};
+	}, [ loadAttempt ] );
+
+	const router = useMemo( () => {
+		if ( ! data ) {
+			return null;
+		}
+
+		const rootRoute = createRootRoute( {
+			component: () => <WizardLayout data={ data } onReload={ reload } />,
+		} );
+
+		const policyRoute = createRoute( {
+			getParentRoute: () => rootRoute,
+			path: '/policy',
+			component: () => (
+				<PolicyStep
+					plugins={ data.plugins as WizardAssetChoice[] }
+					themes={ data.themes as WizardAssetChoice[] }
+					showTranslations={ data.showTranslations }
+				/>
+			),
+		} );
+
+		const schedulingRoute = createRoute( {
+			getParentRoute: () => rootRoute,
+			path: '/scheduling',
+			component: () => <PlaceholderStep step="scheduling" />,
+		} );
+
+		const notificationsRoute = createRoute( {
+			getParentRoute: () => rootRoute,
+			path: '/notifications',
+			component: () => <PlaceholderStep step="notifications" />,
+		} );
+
+		const securityRoute = createRoute( {
+			getParentRoute: () => rootRoute,
+			path: '/security',
+			component: () => <PlaceholderStep step="security" />,
+		} );
+
+		const indexRoute = createRoute( {
+			getParentRoute: () => rootRoute,
+			path: '/',
+			component: () => (
+				<PolicyStep
+					plugins={ data.plugins }
+					themes={ data.themes }
+					showTranslations={ data.showTranslations }
+				/>
+			),
+		} );
+
+		const routeTree = rootRoute.addChildren( [
+			indexRoute,
+			policyRoute,
+			schedulingRoute,
+			notificationsRoute,
+			securityRoute,
+		] );
+
+		return createRouter( {
+			routeTree,
+			history: createHashHistory(),
+			defaultPreload: false,
+		} );
+	}, [ data, reload ] );
+
+	useEffect( () => {
+		if ( ! router || ! data ) {
+			return;
+		}
+
+		const hash = window.location.hash.replace( /^#\/?/, '' );
+		if ( '' === hash || '/' === hash ) {
+			void router.navigate( { to: `/${ data.wizard.step }` } );
+		}
+	}, [ data, router ] );
+
+	const loadingStep = isWizardStep( updatebeeWizard.initialStep )
+		? updatebeeWizard.initialStep
+		: 'policy';
+
+	if ( loadError ) {
+		return (
+			<WizardChrome
+				currentStep={ loadingStep }
+				savedStep={ loadingStep }
+				skipDisabled
+				continueDisabled
+			>
+				<ErrorFallback
+					heading={ __( 'Setup wizard', 'updatebee' ) }
+					message={ __(
+						'The setup wizard could not be loaded. Try again or reload the page.',
+						'updatebee'
+					) }
+					onRetry={ reload }
+				/>
+			</WizardChrome>
+		);
+	}
+
+	if ( ! data || ! router ) {
+		return (
+			<WizardChrome
+				currentStep={ loadingStep }
+				savedStep={ loadingStep }
+				skipDisabled
+				continueDisabled
+			>
+				<Loader />
+			</WizardChrome>
+		);
+	}
+
+	return <RouterProvider router={ router } />;
+};
+
+export default WizardApp;

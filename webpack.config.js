@@ -79,5 +79,9 @@ module.exports = {
 			'src/js/react/views/License/index.tsx'
 		),
 		commands: path.resolve( process.cwd(), 'src/js/commands/index.tsx' ),
+		wizard: path.resolve(
+			process.cwd(),
+			'src/js/react/views/Wizard/index.tsx'
+		),
 	},
 };

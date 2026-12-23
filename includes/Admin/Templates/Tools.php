@@ -16,6 +16,7 @@ use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
 use UpdateBee\Admin\Policy_Transfer;
 use UpdateBee\Admin\Settings_Transfer;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Functions;
 use UpdateBee\Updates\Automatic_Updater_Override;
 use UpdateBee\Updates\Delay_Updates;
@@ -109,6 +110,7 @@ class Tools {
 	public static function get_script_data(): array {
 		return array(
 			'pluginName'                     => Functions::get_plugin_name(),
+			'wizardUrl'                      => Wizard_Init::get_url(),
 			'forceUpdatesNonce'              => wp_create_nonce( 'updatebee-force-updates' ),
 			'delayEnabled'                   => Delay_Updates::is_enabled(),
 			'ignoreAutomaticUpdaterDisabled' => Automatic_Updater_Override::can_ignore_for_one_run(),

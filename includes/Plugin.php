@@ -24,6 +24,7 @@ use UpdateBee\Admin\Register_Options_Page;
 use UpdateBee\Admin\Upcoming_Menu;
 use UpdateBee\Admin\Policy_Transfer;
 use UpdateBee\Admin\Settings_Transfer;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Cron\Clear_Logs as Clear_Logs_Cron;
 use UpdateBee\Cron\Schedules as Cron_Schedules;
 use UpdateBee\Cron\Updates_Cron;
@@ -76,6 +77,13 @@ class Plugin {
 	 * @var Register_Options_Page
 	 */
 	private Register_Options_Page $admin_register_options_page;
+
+	/**
+	 * Setup wizard.
+	 *
+	 * @var Wizard_Init
+	 */
+	private Wizard_Init $wizard;
 
 	/**
 	 * Dashboard shortcut for upcoming updates.
@@ -343,6 +351,9 @@ class Plugin {
 
 		$this->admin_register_options_page = new Register_Options_Page();
 		$this->admin_register_options_page->run();
+
+		$this->wizard = new Wizard_Init();
+		$this->wizard->run();
 
 		$this->upcoming_menu = new Upcoming_Menu();
 		$this->upcoming_menu->run();

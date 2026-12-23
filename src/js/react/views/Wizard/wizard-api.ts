@@ -1,0 +1,133 @@
+/**
+ * Setup wizard admin-ajax helpers.
+ */
+import sendCommand from '../../../utils/SendCommand';
+import type {
+	WizardFormValues,
+	WizardScreenData,
+	WizardState,
+	WizardStep,
+} from './wizard-types';
+
+type WizardSaveResponse = {
+	wizard: WizardState;
+	form?: WizardFormValues;
+};
+
+type WizardRedirectResponse = {
+	wizard: WizardState;
+	redirectUrl: string;
+};
+
+/**
+ * Load Step 1 data and wizard progress.
+ *
+ * @return Wizard screen payload.
+ */
+export const loadWizard = async (): Promise< WizardScreenData > => {
+	const response = await sendCommand< WizardScreenData >(
+		'updatebee_wizard_load',
+		{
+			nonce: updatebeeWizard.loadNonce,
+		}
+	);
+	const data = response.data?.data;
+	if ( ! data ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Save Update Policy choices and advance the wizard.
+ *
+ * @param values Current form values.
+ * @return Saved wizard state.
+ */
+export const saveWizardPolicy = async (
+	values: WizardFormValues
+): Promise< WizardSaveResponse > => {
+	const response = await sendCommand< WizardSaveResponse >(
+		'updatebee_wizard_save_policy',
+		{
+			nonce: updatebeeWizard.saveNonce,
+			policy: values.policy,
+			core: values.core,
+			plugins: values.plugins,
+			themes: values.themes,
+			translations: values.translations ? '1' : '0',
+		},
+		{ allowEmptyArrays: true }
+	);
+	const data = response.data?.data;
+	if ( ! data?.wizard ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Persist the current wizard step.
+ *
+ * @param step Next step.
+ * @return Saved wizard state.
+ */
+export const setWizardStep = async (
+	step: WizardStep
+): Promise< WizardState > => {
+	const response = await sendCommand< { wizard: WizardState } >(
+		'updatebee_wizard_set_step',
+		{
+			nonce: updatebeeWizard.stepNonce,
+			step,
+		}
+	);
+	const data = response.data?.data?.wizard;
+	if ( ! data ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return data;
+};
+
+/**
+ * Skip the wizard.
+ *
+ * @return Redirect URL after skipping.
+ */
+export const skipWizard = async (): Promise< string > => {
+	const response = await sendCommand< WizardRedirectResponse >(
+		'updatebee_wizard_skip',
+		{
+			nonce: updatebeeWizard.skipNonce,
+		}
+	);
+	const url = response.data?.data?.redirectUrl;
+	if ( ! url ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return url;
+};
+
+/**
+ * Finish the wizard.
+ *
+ * @return Redirect URL after completion.
+ */
+export const completeWizard = async (): Promise< string > => {
+	const response = await sendCommand< WizardRedirectResponse >(
+		'updatebee_wizard_complete',
+		{
+			nonce: updatebeeWizard.completeNonce,
+		}
+	);
+	const url = response.data?.data?.redirectUrl;
+	if ( ! url ) {
+		throw new Error( 'Invalid response.' );
+	}
+
+	return url;
+};
