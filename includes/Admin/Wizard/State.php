@@ -69,7 +69,7 @@ class State {
 	/**
 	 * Cached wizard state.
 	 *
-	 * @var array{status: string, step: string}|null
+	 * @var array{status: string, step: string, furthest: string}|null
 	 */
 	private static $state = null;
 
@@ -83,7 +83,9 @@ class State {
 	/**
 	 * Current wizard state.
 	 *
-	 * @return array{status: string, step: string} Stored or default state.
+	 * Existing rows without a furthest step use the current step.
+	 *
+	 * @return array{status: string, step: string, furthest: string} Stored or default state.
 	 */
 	public static function get(): array {
 		if ( is_array( self::$state ) ) {
@@ -95,9 +97,13 @@ class State {
 			$stored = array();
 		}
 
+		$step     = self::sanitize_step( $stored['step'] ?? self::STEPS[0] );
+		$furthest = self::sanitize_step( $stored['furthest'] ?? $step );
+
 		self::$state = array(
-			'status' => self::sanitize_status( $stored['status'] ?? self::STATUS_PENDING ),
-			'step'   => self::sanitize_step( $stored['step'] ?? self::STEPS[0] ),
+			'status'   => self::sanitize_status( $stored['status'] ?? self::STATUS_PENDING ),
+			'step'     => $step,
+			'furthest' => self::later_step( $furthest, $step ),
 		);
 
 		return self::$state;
@@ -152,39 +158,60 @@ class State {
 	/**
 	 * Mark the wizard in progress at a given step.
 	 *
+	 * Starting resets both the resume step and the furthest unlocked step.
+	 *
 	 * @param string $step Wizard step.
-	 * @return array{status: string, step: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
 	 */
 	public static function start( string $step = 'policy' ) {
-		return self::save( self::STATUS_IN_PROGRESS, $step );
+		$step = self::sanitize_step( $step );
+
+		return self::save( self::STATUS_IN_PROGRESS, $step, $step );
 	}
 
 	/**
 	 * Persist the current step while the wizard stays open.
 	 *
+	 * Visiting an earlier step keeps the furthest unlocked step.
+	 *
 	 * @param string $step Wizard step.
-	 * @return array{status: string, step: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
 	 */
 	public static function set_step( string $step ) {
-		return self::save( self::STATUS_IN_PROGRESS, $step );
+		$current = self::get();
+		$step    = self::sanitize_step( $step );
+
+		return self::save(
+			self::STATUS_IN_PROGRESS,
+			$step,
+			self::later_step( $current['furthest'], $step )
+		);
 	}
 
 	/**
 	 * Mark the wizard skipped.
 	 *
-	 * @return array{status: string, step: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
 	 */
 	public static function skip() {
-		return self::save( self::STATUS_SKIPPED, self::get()['step'] );
+		$current = self::get();
+
+		return self::save( self::STATUS_SKIPPED, $current['step'], $current['furthest'] );
 	}
 
 	/**
 	 * Mark the wizard completed.
 	 *
-	 * @return array{status: string, step: string}|null Saved state, or null on failure.
+	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
 	 */
 	public static function complete() {
-		return self::save( self::STATUS_COMPLETED, 'security' );
+		$current = self::get();
+
+		return self::save(
+			self::STATUS_COMPLETED,
+			'security',
+			self::later_step( $current['furthest'], 'security' )
+		);
 	}
 
 	/**
@@ -249,14 +276,18 @@ class State {
 	/**
 	 * Write wizard state.
 	 *
-	 * @param string $status Wizard status.
-	 * @param string $step   Wizard step.
-	 * @return array{status: string, step: string}|null Saved state, or null on failure.
+	 * @param string $status   Wizard status.
+	 * @param string $step     Current wizard step.
+	 * @param string $furthest Furthest unlocked step.
+	 * @return array{status: string, step: string, furthest: string}|null Saved state, or null on failure.
 	 */
-	private static function save( string $status, string $step ) {
-		$state = array(
-			'status' => self::sanitize_status( $status ),
-			'step'   => self::sanitize_step( $step ),
+	private static function save( string $status, string $step, string $furthest ) {
+		$step     = self::sanitize_step( $step );
+		$furthest = self::later_step( self::sanitize_step( $furthest ), $step );
+		$state    = array(
+			'status'   => self::sanitize_status( $status ),
+			'step'     => $step,
+			'furthest' => $furthest,
 		);
 
 		$saved = update_site_option( self::OPTION_KEY, $state );
@@ -270,5 +301,32 @@ class State {
 		self::$state = $state;
 
 		return $state;
+	}
+
+	/**
+	 * Later of two wizard steps.
+	 *
+	 * @param string $left  First step.
+	 * @param string $right Second step.
+	 * @return string Later step.
+	 */
+	private static function later_step( string $left, string $right ): string {
+		if ( self::step_index( $left ) >= self::step_index( $right ) ) {
+			return self::sanitize_step( $left );
+		}
+
+		return self::sanitize_step( $right );
+	}
+
+	/**
+	 * Index of a wizard step.
+	 *
+	 * @param string $step Wizard step.
+	 * @return int Zero-based index.
+	 */
+	private static function step_index( string $step ): int {
+		$index = array_search( self::sanitize_step( $step ), self::STEPS, true );
+
+		return false === $index ? 0 : (int) $index;
 	}
 }

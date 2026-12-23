@@ -59,6 +59,7 @@ import {
 	type WizardAssetChoice,
 	type WizardFormValues,
 	type WizardScreenData,
+	type WizardState,
 	type WizardStep,
 } from './wizard-types';
 
@@ -101,6 +102,32 @@ const stepFromPath = ( pathname: string ): WizardStep => {
 };
 
 /**
+ * Furthest unlocked step from saved wizard progress.
+ *
+ * @param wizard Saved wizard state.
+ * @return Furthest step, or the current step when furthest is missing.
+ */
+const furthestFromWizard = ( wizard: WizardState ): WizardStep =>
+	wizard.furthest && isWizardStep( wizard.furthest )
+		? wizard.furthest
+		: wizard.step;
+
+/**
+ * User-facing wizard error text.
+ *
+ * @param error    Thrown save or navigation error.
+ * @param fallback Message used when the error has no text.
+ * @return Server message, or the fallback.
+ */
+const wizardErrorMessage = ( error: unknown, fallback: string ): string => {
+	if ( error instanceof Error && '' !== error.message.trim() ) {
+		return error.message;
+	}
+
+	return fallback;
+};
+
+/**
  * Wizard layout: header, stepper, step body, and footer actions.
  *
  * @param props          Layout props.
@@ -123,10 +150,12 @@ const WizardLayout = ( props: {
 	const [ busy, setBusy ] = useState( false );
 	const [ continueBusy, setContinueBusy ] = useState( false );
 	const [ error, setError ] = useState( '' );
-	const [ wizardStep, setWizardStepState ] = useState< WizardStep >(
-		data.wizard.step
+	const [ furthestStep, setFurthestStep ] = useState< WizardStep >(
+		furthestFromWizard( data.wizard )
 	);
-	const savedStepRef = useRef< WizardStep >( data.wizard.step );
+	const savedStepRef = useRef< WizardStep >(
+		furthestFromWizard( data.wizard )
+	);
 	const savedNotificationsRef = useRef(
 		normalizeNotificationsValues( data.form?.notifications )
 	);
@@ -140,9 +169,10 @@ const WizardLayout = ( props: {
 
 	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
 
-	const rememberStep = useCallback( ( step: WizardStep ) => {
-		savedStepRef.current = step;
-		setWizardStepState( step );
+	const rememberProgress = useCallback( ( wizard: WizardState ) => {
+		const furthest = furthestFromWizard( wizard );
+		savedStepRef.current = furthest;
+		setFurthestStep( furthest );
 	}, [] );
 
 	useEffect( () => {
@@ -158,20 +188,23 @@ const WizardLayout = ( props: {
 			setError( '' );
 			try {
 				const saved = await setWizardStep( step );
-				rememberStep( saved.step );
+				rememberProgress( saved );
 				await navigate( { to: `/${ saved.step }` } );
-			} catch {
+			} catch ( caught ) {
 				setError(
-					__(
-						'The wizard step could not be saved. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The wizard step could not be saved. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			} finally {
 				setBusy( false );
 			}
 		},
-		[ navigate, rememberStep ]
+		[ navigate, rememberProgress ]
 	);
 
 	const handleSkip = useCallback( async () => {
@@ -180,9 +213,15 @@ const WizardLayout = ( props: {
 		try {
 			const url = await skipWizard();
 			window.location.assign( url );
-		} catch {
+		} catch ( caught ) {
 			setError(
-				__( 'The wizard could not be exited. Try again.', 'updatebee' )
+				wizardErrorMessage(
+					caught,
+					__(
+						'The wizard could not be exited. Try again.',
+						'updatebee'
+					)
+				)
 			);
 			setBusy( false );
 		}
@@ -200,25 +239,28 @@ const WizardLayout = ( props: {
 
 			methods.setValue( 'notifications', savedNotificationsRef.current );
 			const saved = await setWizardStep( 'security' );
-			rememberStep( saved.step );
+			rememberProgress( saved );
 			await navigate( { to: `/${ saved.step }` } );
-		} catch {
+		} catch ( caught ) {
 			setError(
-				'security' === currentStep
-					? __(
-							'The wizard could not be finished. Try again.',
-							'updatebee'
-						)
-					: __(
-							'The wizard step could not be saved. Try again.',
-							'updatebee'
-						)
+				wizardErrorMessage(
+					caught,
+					'security' === currentStep
+						? __(
+								'The wizard could not be finished. Try again.',
+								'updatebee'
+							)
+						: __(
+								'The wizard step could not be saved. Try again.',
+								'updatebee'
+							)
+				)
 			);
 			setBusy( false );
 			return;
 		}
 		setBusy( false );
-	}, [ currentStep, methods, navigate, rememberStep ] );
+	}, [ currentStep, methods, navigate, rememberProgress ] );
 
 	const handleContinue = useCallback( async () => {
 		setBusy( true );
@@ -227,7 +269,7 @@ const WizardLayout = ( props: {
 		try {
 			if ( 'policy' === currentStep ) {
 				const saved = await saveWizardPolicy( methods.getValues() );
-				rememberStep( saved.wizard.step );
+				rememberProgress( saved.wizard );
 				await navigate( { to: `/${ saved.wizard.step }` } );
 				return;
 			}
@@ -245,7 +287,7 @@ const WizardLayout = ( props: {
 				}
 
 				const saved = await saveWizardScheduling( scheduling );
-				rememberStep( saved.wizard.step );
+				rememberProgress( saved.wizard );
 				await navigate( { to: `/${ saved.wizard.step }` } );
 				return;
 			}
@@ -287,7 +329,7 @@ const WizardLayout = ( props: {
 						savedNotificationsRef.current
 					);
 				}
-				rememberStep( saved.wizard.step );
+				rememberProgress( saved.wizard );
 				await navigate( { to: `/${ saved.wizard.step }` } );
 				return;
 			}
@@ -331,40 +373,55 @@ const WizardLayout = ( props: {
 			if ( next ) {
 				await goToStep( next );
 			}
-		} catch {
+		} catch ( caught ) {
 			if ( 'policy' === currentStep ) {
 				setError(
-					__(
-						'The update policy could not be saved. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The update policy could not be saved. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			} else if ( 'scheduling' === currentStep ) {
 				setError(
-					__(
-						'The update schedule could not be saved. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The update schedule could not be saved. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			} else if ( 'notifications' === currentStep ) {
 				setError(
-					__(
-						'The notification settings could not be saved. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The notification settings could not be saved. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			} else if ( 'security' === currentStep ) {
 				setError(
-					__(
-						'The security settings could not be saved. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The security settings could not be saved. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			} else {
 				setError(
-					__(
-						'The wizard could not continue. Try again.',
-						'updatebee'
+					wizardErrorMessage(
+						caught,
+						__(
+							'The wizard could not continue. Try again.',
+							'updatebee'
+						)
 					)
 				);
 			}
@@ -378,14 +435,14 @@ const WizardLayout = ( props: {
 		goToStep,
 		methods,
 		navigate,
-		rememberStep,
+		rememberProgress,
 	] );
 
 	return (
 		<FormProvider { ...methods }>
 			<WizardChrome
 				currentStep={ currentStep }
-				savedStep={ wizardStep }
+				savedStep={ furthestStep }
 				busy={ busy }
 				continueBusy={ continueBusy }
 				onSkip={ () => {

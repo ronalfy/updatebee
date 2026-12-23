@@ -64,13 +64,14 @@ class Notifications {
 	/**
 	 * Current Step 3 form values.
 	 *
-	 * A wizard with no saved report options starts on plugin defaults, except
-	 * WordPress core emails, which start Off.
+	 * A fresh install with no saved report options starts on plugin defaults,
+	 * except WordPress core emails, which start Off. Saved core and fatal
+	 * settings load even when report rows have never been written.
 	 *
 	 * @return array{form: array<string, mixed>, recipientsDiffer: bool} Form values and mismatch flag.
 	 */
 	public static function current_form(): array {
-		if ( ! self::has_saved_reports() ) {
+		if ( ! self::has_saved_reports() && State::is_fresh_install() ) {
 			return array(
 				'form'             => self::wizard_defaults(),
 				'recipientsDiffer' => false,
@@ -110,7 +111,7 @@ class Notifications {
 	}
 
 	/**
-	 * Wizard defaults when report options have never been saved.
+	 * Wizard defaults when a fresh install has never saved notification settings.
 	 *
 	 * @return array<string, mixed> Form values.
 	 */

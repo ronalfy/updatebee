@@ -98,6 +98,57 @@ class WizardStateTest extends TestCase {
 	}
 
 	/**
+	 * Going back keeps the furthest unlocked step.
+	 */
+	public function test_set_step_keeps_furthest_when_going_back(): void {
+		$this->stub_state_helpers();
+
+		State::start( 'policy' );
+		State::set_step( 'scheduling' );
+		State::set_step( 'notifications' );
+		State::set_step( 'security' );
+
+		$state = State::set_step( 'notifications' );
+
+		$this->assertIsArray( $state );
+		$this->assertSame( 'notifications', $state['step'] );
+		$this->assertSame( 'security', $state['furthest'] );
+		$this->assertSame( 'notifications', State::get()['step'] );
+		$this->assertSame( 'security', State::get()['furthest'] );
+	}
+
+	/**
+	 * Stored rows without a furthest step fall back to the current step.
+	 */
+	public function test_missing_furthest_falls_back_to_the_current_step(): void {
+		$this->stub_state_helpers();
+		$this->site_options['updatebee_wizard'] = array(
+			'status' => 'in_progress',
+			'step'   => 'notifications',
+		);
+
+		$state = State::get();
+
+		$this->assertSame( 'notifications', $state['step'] );
+		$this->assertSame( 'notifications', $state['furthest'] );
+	}
+
+	/**
+	 * Starting the wizard resets the furthest unlocked step.
+	 */
+	public function test_start_resets_furthest_step(): void {
+		$this->stub_state_helpers();
+
+		State::start( 'policy' );
+		State::set_step( 'security' );
+		State::complete();
+		State::start( 'policy' );
+
+		$this->assertSame( 'policy', State::get()['step'] );
+		$this->assertSame( 'policy', State::get()['furthest'] );
+	}
+
+	/**
 	 * The next step follows the four-step order.
 	 */
 	public function test_next_step_stops_after_security(): void {

@@ -121,6 +121,52 @@ class WizardPolicyTest extends TestCase {
 	}
 
 	/**
+	 * A failed plugin-list write restores the previous flags and selections.
+	 */
+	public function test_save_rolls_back_when_plugin_list_write_fails(): void {
+		$previous = array_merge(
+			Policy::none_flags(),
+			array(
+				'major_auto_updates'         => 'off',
+				'minor_auto_updates'         => 'on',
+				'plugin_auto_updates'        => 'on',
+				'plugin_auto_updates_custom' => 'on',
+				'plugin_manual_updates_only' => 'off',
+				'theme_auto_updates'         => 'on',
+				'theme_auto_updates_custom'  => 'on',
+				'theme_manual_updates_only'  => 'off',
+				'translation_auto_updates'   => 'on',
+				'auto_update_plugins'        => array( 'akismet/akismet.php' ),
+				'auto_update_themes'         => array( 'twentytwentyfive' ),
+			)
+		);
+		$options  = array(
+			'updatebee_options' => $previous,
+		);
+		$state    = array(
+			'options'       => &$options,
+			'fail_on_write' => 2,
+			'writes'        => 0,
+		);
+		$this->stub_policy_storage( $state );
+
+		$saved = Policy::save(
+			array(
+				'policy'       => 'selective',
+				'core'         => 'all',
+				'plugins'      => array( 'woocommerce/woocommerce.php' ),
+				'themes'       => array( 'twentytwentyfive' ),
+				'translations' => '1',
+			)
+		);
+
+		$this->assertNull( $saved );
+		$this->assertSame( $previous, $options['updatebee_options'] );
+		$this->assertSame( 'off', $options['updatebee_options']['major_auto_updates'] );
+		$this->assertSame( array( 'akismet/akismet.php' ), $options['updatebee_options']['auto_update_plugins'] );
+	}
+
+	/**
 	 * Stub asset lookup helpers used by selective mapping.
 	 */
 	private function stub_policy_helpers(): void {
@@ -160,6 +206,38 @@ class WizardPolicyTest extends TestCase {
 					$defaults = array();
 				}
 				return array_merge( $defaults, $args );
+			}
+		);
+	}
+
+	/**
+	 * Stub option reads and writes used by save().
+	 *
+	 * @param array<string, mixed> $state Mutable option state.
+	 */
+	private function stub_policy_storage( array &$state ): void {
+		$this->stub_policy_helpers();
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( &$state ) {
+				return array_key_exists( $key, $state['options'] ) ? $state['options'][ $key ] : $default_value;
+			}
+		);
+		MonkeyFunctions\when( 'update_site_option' )->alias(
+			static function ( $key, $value ) use ( &$state ) {
+				if ( 'updatebee_options' === $key ) {
+					++$state['writes'];
+					if ( ! empty( $state['fail_on_write'] ) && $state['writes'] === (int) $state['fail_on_write'] ) {
+						return false;
+					}
+				}
+				$state['options'][ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'delete_site_option' )->alias(
+			static function ( $key ) use ( &$state ) {
+				unset( $state['options'][ $key ] );
+				return true;
 			}
 		);
 	}

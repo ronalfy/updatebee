@@ -69,6 +69,7 @@ export type WizardFormValues = {
 export type WizardState = {
 	status: string;
 	step: WizardStep;
+	furthest?: WizardStep;
 };
 
 export type WizardScreenData = {

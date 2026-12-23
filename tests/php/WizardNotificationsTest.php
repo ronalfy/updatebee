@@ -51,6 +51,32 @@ class WizardNotificationsTest extends TestCase {
 	}
 
 	/**
+	 * Saved core and fatal settings load even when no report rows exist.
+	 */
+	public function test_saved_core_and_fatal_settings_load_without_report_rows(): void {
+		$this->stub_option_reads(
+			array(
+				'admin_email'       => 'admin@example.com',
+				'updatebee_options' => array(
+					'enable_core_emails'     => true,
+					'fatal_error_detection'  => false,
+					'fatal_email_recipients' => array( 'ops@example.com' ),
+				),
+			)
+		);
+
+		$current = Notifications::current_form();
+
+		$this->assertFalse( $current['recipientsDiffer'] );
+		$this->assertTrue( $current['form']['coreEmails'] );
+		$this->assertSame( array( 'ops@example.com' ), $current['form']['recipients'] );
+		$this->assertFalse( $current['form']['successes'] );
+		$this->assertFalse( $current['form']['failures'] );
+		$this->assertFalse( $current['form']['fatals'] );
+		$this->assertFalse( $current['form']['available'] );
+	}
+
+	/**
 	 * Saved report options prefill the wizard form.
 	 */
 	public function test_saved_reports_are_loaded(): void {

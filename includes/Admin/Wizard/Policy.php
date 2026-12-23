@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use UpdateBee\Admin\Feature_Visibility;
+use UpdateBee\Cron\Updates_Cron;
 use UpdateBee\Functions;
 use UpdateBee\Options;
 use UpdateBee\Updates\Version_Controlled;
@@ -89,26 +90,41 @@ class Policy {
 			return null;
 		}
 
+		$previous = get_site_option( Options::OPTIONS_KEY, false );
+
 		$updated = Options::update_options( '', $mapped['flags'] );
 		if ( null === $updated ) {
-			return null;
+			return self::restore_previous_options( $previous );
 		}
 
 		if ( null !== $mapped['plugins'] ) {
 			$updated = Options::update_options( 'auto_update_plugins', $mapped['plugins'] );
 			if ( null === $updated ) {
-				return null;
+				return self::restore_previous_options( $previous );
 			}
 		}
 
 		if ( null !== $mapped['themes'] ) {
 			$updated = Options::update_options( 'auto_update_themes', $mapped['themes'] );
 			if ( null === $updated ) {
-				return null;
+				return self::restore_previous_options( $previous );
 			}
 		}
 
 		return $updated;
+	}
+
+	/**
+	 * Put back the options captured before a failed policy save.
+	 *
+	 * @param mixed $previous Previous site option value, or false when nothing was stored.
+	 * @return null Always null so callers still treat the save as failed.
+	 */
+	private static function restore_previous_options( $previous ) {
+		Updates_Cron::restore_site_option( Options::OPTIONS_KEY, $previous );
+		Options::flush_cache();
+
+		return null;
 	}
 
 	/**
