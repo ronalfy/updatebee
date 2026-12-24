@@ -1701,11 +1701,8 @@ class Logs {
 
 		$tablename = \esc_sql( Table_Logs::get_table_name() );
 
-		$valid_timestamp      = false;
 		$since_last_timestamp = absint( $since_last_timestamp );
-		if ( is_numeric( $since_last_timestamp ) && (int) $since_last_timestamp === $since_last_timestamp && 0 !== $since_last_timestamp ) {
-			$valid_timestamp = true;
-		}
+		$valid_timestamp      = 0 !== $since_last_timestamp;
 
 		$table_limit = absint( apply_filters( 'updatebee_log_table_limit', 100 ) );
 		if ( $table_limit < 1 ) {

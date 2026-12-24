@@ -999,7 +999,10 @@ const ToolsMain = () => {
 				<Card.Root className="updatebee-tools-card">
 					<Card.Header>
 						<Card.Title>
-							{ __( 'Import and Export All Site Settings', 'updatebee' ) }
+							{ __(
+								'Import and Export All Site Settings',
+								'updatebee'
+							) }
 						</Card.Title>
 					</Card.Header>
 					<Card.Content className="updatebee-tools-card-content">
@@ -1038,7 +1041,10 @@ const ToolsMain = () => {
 				<Card.Root className="updatebee-tools-card">
 					<Card.Header>
 						<Card.Title>
-							{ __( 'Import and Export Update Policy', 'updatebee' ) }
+							{ __(
+								'Import and Export Update Policy',
+								'updatebee'
+							) }
 						</Card.Title>
 					</Card.Header>
 					<Card.Content className="updatebee-tools-card-content">
@@ -1301,7 +1307,10 @@ const ToolsMain = () => {
 						</p>
 						{ ! halt.active && (
 							<p className="updatebee-tools-card-actions">
-								{__( 'This setting is currently off (i.e., updates are not paused, blocked, or halted).', 'updatebee' )}
+								{ __(
+									'This setting is currently off (i.e., updates are not paused, blocked, or halted).',
+									'updatebee'
+								) }
 							</p>
 						) }
 					</Card.Content>
