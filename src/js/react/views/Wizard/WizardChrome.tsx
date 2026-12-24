@@ -28,6 +28,7 @@ type WizardChromeProps = {
 	onSkipStep?: () => void;
 	onReload?: () => void;
 	error?: string;
+	errorAttempt?: number;
 	children: ReactNode;
 };
 
@@ -59,6 +60,7 @@ const scrollWizardBodyToTop = ( body: HTMLDivElement | null ): void => {
  * @param props.onSkipStep       Skip the current optional step.
  * @param props.onReload         Hidden reload handler.
  * @param props.error            Step error shown at the top of the body.
+ * @param props.errorAttempt     Failed-attempt count so a repeated error still scrolls.
  * @param props.children         Step body.
  */
 const WizardChrome = ( props: WizardChromeProps ) => {
@@ -76,6 +78,7 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 		onSkipStep,
 		onReload,
 		error = '',
+		errorAttempt = 0,
 		children,
 	} = props;
 	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
@@ -90,7 +93,7 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 		if ( '' !== error ) {
 			scrollWizardBodyToTop( bodyRef.current );
 		}
-	}, [ error ] );
+	}, [ error, errorAttempt ] );
 
 	return (
 		<div className="updatebee-wizard">
