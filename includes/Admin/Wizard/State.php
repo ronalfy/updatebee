@@ -157,13 +157,15 @@ class State {
 	/**
 	 * Whether visiting UpdateBee admin should open the wizard.
 	 *
-	 * Existing sites keep the normal admin. Option resets do not change this.
+	 * First-run visits resume while the fresh flag is set. A Tools relaunch on
+	 * a site that already has settings does not hijack the rest of admin.
+	 * Option resets do not change this.
 	 *
 	 * @return bool True when the wizard should auto-open or resume.
 	 */
 	public static function should_force_wizard(): bool {
 		if ( self::is_in_progress() ) {
-			return true;
+			return self::started_fresh();
 		}
 
 		return self::is_fresh_install() && ! self::is_finished();

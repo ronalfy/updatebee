@@ -111,6 +111,8 @@ class Tools {
 		return array(
 			'pluginName'                     => Functions::get_plugin_name(),
 			'wizardUrl'                      => Wizard_Init::get_url(),
+			'showSetupWizard'                => Wizard_Init::should_show_card(),
+			'hideSetupWizardNonce'           => wp_create_nonce( 'updatebee-hide-setup-wizard' ),
 			'forceUpdatesNonce'              => wp_create_nonce( 'updatebee-force-updates' ),
 			'delayEnabled'                   => Delay_Updates::is_enabled(),
 			'ignoreAutomaticUpdaterDisabled' => Automatic_Updater_Override::can_ignore_for_one_run(),

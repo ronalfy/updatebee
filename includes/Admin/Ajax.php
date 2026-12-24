@@ -45,6 +45,7 @@ use UpdateBee\Updates\Vulnerability;
 use UpdateBee\Updates\Vulnerability_Alerts;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Tables\Table_Plugins;
 use UpdateBee\Tables\Table_Themes;
@@ -125,6 +126,7 @@ class Ajax {
 		add_action( 'wp_ajax_updatebee_hide_eum_importer', array( $this, 'hide_eum_importer' ) );
 		add_action( 'wp_ajax_updatebee_migrate_cau', array( $this, 'migrate_cau' ) );
 		add_action( 'wp_ajax_updatebee_hide_cau_importer', array( $this, 'hide_cau_importer' ) );
+		add_action( 'wp_ajax_updatebee_hide_setup_wizard', array( $this, 'hide_setup_wizard' ) );
 
 		// Advanced Ajax actions.
 		add_action( 'wp_ajax_updatebee_save_advanced_settings', array( $this, 'save_advanced_settings' ) );
@@ -2903,6 +2905,31 @@ class Ajax {
 	}
 
 	/**
+	 * Hide the Setup Wizard card on the Tools screen.
+	 */
+	public function hide_setup_wizard(): void {
+		if ( ! Functions::can_access_options() ) {
+			wp_send_json_error();
+		}
+
+		check_ajax_referer( 'updatebee-hide-setup-wizard', 'nonce' );
+
+		if ( ! Wizard_Init::hide() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The setup wizard could not be hidden.', 'updatebee' ),
+				)
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => __( 'The setup wizard will no longer be shown.', 'updatebee' ),
+			)
+		);
+	}
+
+	/**
 	 * Reset selected option groups from the Advanced screen.
 	 */
 	public function reset_options(): void {
@@ -2926,6 +2953,7 @@ class Ajax {
 			'translation_auto',
 			'translation_blocked',
 			'importers', // Importer hide flags; does not reset UpdateBee settings.
+			'setup_wizard', // Setup Wizard card hide flag; does not reset UpdateBee settings.
 			'all',
 		);
 		$selected = array();
@@ -2969,6 +2997,7 @@ class Ajax {
 			'translation_auto'    => array( Options::class, 'reset_translation_auto_updates' ),
 			'translation_blocked' => array( Options::class, 'reset_translation_blocked_updates' ),
 			'importers'           => array( Options::class, 'reset_importer_options' ), // All hidden importers.
+			'setup_wizard'        => array( Options::class, 'unhide_setup_wizard' ), // Setup Wizard card hide flag.
 		);
 
 		foreach ( $selected as $item ) {
@@ -2978,6 +3007,8 @@ class Ajax {
 		$message = __( 'Your selected options have been reset.', 'updatebee' );
 		if ( array( 'importers' ) === $selected ) {
 			$message = __( 'Importer settings have been reset.', 'updatebee' );
+		} elseif ( array( 'setup_wizard' ) === $selected ) {
+			$message = __( 'The setup wizard will be shown again.', 'updatebee' );
 		}
 
 		wp_send_json_success(

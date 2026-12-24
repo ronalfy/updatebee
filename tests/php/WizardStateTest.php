@@ -62,6 +62,7 @@ class WizardStateTest extends TestCase {
 		$this->assertFalse( State::is_fresh_install() );
 		$this->assertTrue( State::started_fresh() );
 		$this->assertTrue( $this->site_options['updatebee_wizard']['fresh'] );
+		$this->assertTrue( State::should_force_wizard() );
 	}
 
 	/**
@@ -77,6 +78,8 @@ class WizardStateTest extends TestCase {
 
 		$this->assertFalse( State::started_fresh() );
 		$this->assertFalse( State::get()['fresh'] );
+		$this->assertTrue( State::is_in_progress() );
+		$this->assertFalse( State::should_force_wizard() );
 	}
 
 	/**
@@ -91,6 +94,8 @@ class WizardStateTest extends TestCase {
 
 		$this->assertFalse( State::started_fresh() );
 		$this->assertFalse( State::get()['fresh'] );
+		$this->assertTrue( State::is_in_progress() );
+		$this->assertFalse( State::should_force_wizard() );
 	}
 
 	/**

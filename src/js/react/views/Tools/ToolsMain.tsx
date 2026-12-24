@@ -32,6 +32,7 @@ type ToolsAction =
 	| 'hideEum'
 	| 'migrateCau'
 	| 'hideCau'
+	| 'hideWizard'
 	| 'importSettings'
 	| 'setHalt'
 	| 'clearHalt'
@@ -157,11 +158,15 @@ const ToolsMain = () => {
 	const [ hideTarget, setHideTarget ] = useState< ImporterKey | null >(
 		null
 	);
+	const [ hideWizardOpen, setHideWizardOpen ] = useState( false );
 	const [ showEumImporter, setShowEumImporter ] = useState(
 		updatebeeTools.eumDetected
 	);
 	const [ showCauImporter, setShowCauImporter ] = useState(
 		updatebeeTools.cauDetected
+	);
+	const [ showSetupWizard, setShowSetupWizard ] = useState(
+		updatebeeTools.showSetupWizard
 	);
 	const [ importFile, setImportFile ] = useState< File | null >( null );
 	const [ forceUpdatesOpen, setForceUpdatesOpen ] = useState( false );
@@ -181,7 +186,10 @@ const ToolsMain = () => {
 	const isBusy = null !== activeAction;
 	const isMigrating =
 		'migrateEum' === activeAction || 'migrateCau' === activeAction;
-	const isHiding = 'hideEum' === activeAction || 'hideCau' === activeAction;
+	const isHiding =
+		'hideEum' === activeAction ||
+		'hideCau' === activeAction ||
+		'hideWizard' === activeAction;
 
 	const handleSnackbarClose = useCallback( () => {
 		setSnackbar( ( current ) => ( {
@@ -279,6 +287,17 @@ const ToolsMain = () => {
 		}
 
 		setHideTarget( null );
+	}, [ isHiding ] );
+
+	/**
+	 * Close the hide-wizard confirmation modal.
+	 */
+	const handleCloseHideWizardModal = useCallback( () => {
+		if ( isHiding ) {
+			return;
+		}
+
+		setHideWizardOpen( false );
 	}, [ isHiding ] );
 
 	/**
@@ -576,10 +595,45 @@ const ToolsMain = () => {
 		} );
 	}, [ hideTarget, runToolAction ] );
 
+	/**
+	 * Open the hide-wizard confirmation modal.
+	 */
+	const handleHideWizard = () => {
+		if ( isBusy ) {
+			return;
+		}
+
+		setHideWizardOpen( true );
+	};
+
+	/**
+	 * Persist the hide-wizard flag after confirmation.
+	 *
+	 * @return True when the request succeeds.
+	 */
+	const handleConfirmHideWizard = useCallback( (): Promise< boolean > => {
+		return runToolAction(
+			'updatebee_hide_setup_wizard',
+			updatebeeTools.hideSetupWizardNonce,
+			'hideWizard',
+			__( 'The setup wizard could not be hidden.', 'updatebee' )
+		).then( ( didSucceed ) => {
+			if ( didSucceed ) {
+				setShowSetupWizard( false );
+			}
+
+			return didSucceed;
+		} );
+	}, [ runToolAction ] );
+
 	const migrateCopy =
 		null === migrateTarget ? '' : getMigrateDescriptions()[ migrateTarget ];
 	const hideCopy =
 		null === hideTarget ? '' : getHideDescriptions()[ hideTarget ];
+	const hideWizardCopy = __(
+		'After you hide this, the Setup Wizard card can only be shown again from Reset Options on the Advanced screen.',
+		'updatebee'
+	);
 
 	/**
 	 * Download the settings JSON file.
@@ -1315,38 +1369,52 @@ const ToolsMain = () => {
 						) }
 					</Card.Content>
 				</Card.Root>
-				<Card.Root className="updatebee-tools-card">
-					<Card.Header>
-						<Card.Title>
-							{ __( 'Setup Wizard', 'updatebee' ) }
-						</Card.Title>
-					</Card.Header>
-					<Card.Content className="updatebee-tools-card-content">
-						<p className="updatebee-tools-card-description">
-							{ sprintf(
-								/* translators: %s: Plugin name. */
-								__(
-									'Run the %s setup wizard again to review automatic update policy and the remaining setup steps.',
-									'updatebee'
-								),
-								updatebeeTools.pluginName
-							) }
-						</p>
-						<p className="updatebee-tools-card-actions">
-							<Button
-								variant="solid"
-								disabled={ isBusy }
-								onClick={ () => {
-									window.location.assign(
-										updatebeeTools.wizardUrl
-									);
-								} }
-							>
-								{ __( 'Run setup wizard', 'updatebee' ) }
-							</Button>
-						</p>
-					</Card.Content>
-				</Card.Root>
+				{ showSetupWizard && (
+					<Card.Root className="updatebee-tools-card">
+						<Card.Header>
+							<Card.Title>
+								{ __( 'Setup Wizard', 'updatebee' ) }
+							</Card.Title>
+						</Card.Header>
+						<Card.Content className="updatebee-tools-card-content">
+							<p className="updatebee-tools-card-description">
+								{ sprintf(
+									/* translators: %s: Plugin name. */
+									__(
+										'Run the %s setup wizard again to review automatic update policy and the remaining setup steps.',
+										'updatebee'
+									),
+									updatebeeTools.pluginName
+								) }
+							</p>
+							<p className="updatebee-tools-card-actions">
+								<Button
+									variant="solid"
+									disabled={ isBusy }
+									onClick={ () => {
+										window.location.assign(
+											updatebeeTools.wizardUrl
+										);
+									} }
+								>
+									{ __( 'Run setup wizard', 'updatebee' ) }
+								</Button>
+								<Button
+									variant="outline"
+									loading={ 'hideWizard' === activeAction }
+									loadingAnnouncement={ __(
+										'Hiding setup wizard…',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+									onClick={ handleHideWizard }
+								>
+									{ __( 'Hide Setup Wizard', 'updatebee' ) }
+								</Button>
+							</p>
+						</Card.Content>
+					</Card.Root>
+				) }
 			</div>
 
 			<ToolsFooter
@@ -1376,6 +1444,15 @@ const ToolsMain = () => {
 				description={ hideCopy }
 				onClose={ handleCloseHideImporterModal }
 				onHide={ handleConfirmHideImporter }
+			/>
+			<ToolsHideImporterModal
+				isOpen={ hideWizardOpen }
+				isHiding={ 'hideWizard' === activeAction }
+				title={ __( 'Hide Setup Wizard?', 'updatebee' ) }
+				confirmLabel={ __( 'Hide Setup Wizard', 'updatebee' ) }
+				description={ hideWizardCopy }
+				onClose={ handleCloseHideWizardModal }
+				onHide={ handleConfirmHideWizard }
 			/>
 			<ToolsMigrateModal
 				isOpen={ null !== importFile }

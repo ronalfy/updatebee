@@ -8,17 +8,27 @@ type ToolsHideImporterModalProps = {
 	isOpen: boolean;
 	isHiding: boolean;
 	description: string;
+	title?: string;
+	confirmLabel?: string;
 	onClose: () => void;
 	onHide: () => Promise< boolean >;
 };
 
 /**
- * Ask the user to confirm hiding an importer card.
+ * Ask the user to confirm hiding a Tools card.
  *
  * @param props Modal state and hide handler.
  */
 const ToolsHideImporterModal = ( props: ToolsHideImporterModalProps ) => {
-	const { isOpen, isHiding, description, onClose, onHide } = props;
+	const {
+		isOpen,
+		isHiding,
+		description,
+		title = __( 'Hide importer?', 'updatebee' ),
+		confirmLabel = __( 'Hide importer', 'updatebee' ),
+		onClose,
+		onHide,
+	} = props;
 
 	if ( ! isOpen ) {
 		return null;
@@ -42,7 +52,7 @@ const ToolsHideImporterModal = ( props: ToolsHideImporterModalProps ) => {
 	return (
 		<Modal
 			className="updatebee-tools-hide-importer-modal"
-			title={ __( 'Hide importer?', 'updatebee' ) }
+			title={ title }
 			onRequestClose={ onClose }
 			shouldCloseOnClickOutside={ ! isHiding }
 			shouldCloseOnEsc={ ! isHiding }
@@ -64,7 +74,7 @@ const ToolsHideImporterModal = ( props: ToolsHideImporterModalProps ) => {
 					disabled={ isHiding }
 					onClick={ handleConfirm }
 				>
-					{ __( 'Hide importer', 'updatebee' ) }
+					{ confirmLabel }
 				</Button>
 			</div>
 		</Modal>

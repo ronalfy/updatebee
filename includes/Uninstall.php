@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Admin\Delay_Notice;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Admin\Wizard\State as Wizard_State;
 use UpdateBee\Cron\Clear_Logs;
 use UpdateBee\Cron\Updates_Cron;
@@ -120,6 +121,7 @@ class Uninstall {
 			Email_Updates_Available::LAST_SEND_KEY,
 			EasyUpdatesManager::HIDE_OPTION,
 			CompanionAutoUpdate::HIDE_OPTION,
+			Wizard_Init::HIDE_OPTION,
 			Webhook_Store::OPTION_KEY,
 			Url_Check_Notices::OPTION_KEY,
 			Vulnerability::PLUGIN_CACHE,
