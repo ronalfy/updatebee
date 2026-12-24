@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 
 /**
  * Class Options.
@@ -351,6 +352,13 @@ class Options {
 	}
 
 	/**
+	 * Restore the Setup Wizard card without resetting UpdateBee options.
+	 */
+	public static function unhide_setup_wizard(): void {
+		Wizard_Init::clear_hide();
+	}
+
+	/**
 	 * Clear/Reset all options to defaults and restore hidden importers.
 	 */
 	public static function reset_options(): void {
@@ -360,8 +368,9 @@ class Options {
 		if ( ! Branding::is_locked() ) {
 			Branding::reset_stored();
 		}
-		// Restore all hidden importers.
+		// Restore all hidden importers and the Setup Wizard card.
 		EasyUpdatesManager::clear_importer_hide();
 		CompanionAutoUpdate::clear_importer_hide();
+		Wizard_Init::clear_hide();
 	}
 }

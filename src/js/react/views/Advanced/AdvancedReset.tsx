@@ -14,6 +14,7 @@ export type ResetItem =
 	| 'translation_auto'
 	| 'translation_blocked'
 	| 'importers'
+	| 'setup_wizard'
 	| 'all';
 
 type ResetSelection = Record< ResetItem, boolean >;
@@ -32,6 +33,7 @@ const defaultSelection: ResetSelection = {
 	translation_auto: false,
 	translation_blocked: false,
 	importers: false,
+	setup_wizard: false,
 	all: false,
 };
 
@@ -71,6 +73,18 @@ const resetItems: Array< {
 			/* translators: %s: Plugin name. */
 			__(
 				'Restores hidden importer cards on the Tools screen. This does not reset %s settings.',
+				'updatebee'
+			),
+			updatebeeAdvanced.pluginName
+		),
+	},
+	{
+		id: 'setup_wizard',
+		label: __( 'Unhide Setup Wizard', 'updatebee' ),
+		description: sprintf(
+			/* translators: %s: Plugin name. */
+			__(
+				'Restores the Setup Wizard card on the Tools screen. This does not reset %s settings or wizard progress.',
 				'updatebee'
 			),
 			updatebeeAdvanced.pluginName

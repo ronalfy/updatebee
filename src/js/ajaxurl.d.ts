@@ -88,6 +88,8 @@ interface UpdateBeeTools {
 	applyPolicyNonce: string;
 	pluginName: string;
 	wizardUrl: string;
+	showSetupWizard: boolean;
+	hideSetupWizardNonce: string;
 	updatesHalt: {
 		active: boolean;
 		expires_at: number;

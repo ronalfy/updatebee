@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Admin\Feature_Visibility;
 use UpdateBee\Branding;
 use UpdateBee\Functions;
 
@@ -19,6 +20,13 @@ use UpdateBee\Functions;
  * Launch, resume, and render the setup wizard.
  */
 class Init {
+
+	/**
+	 * Site option that hides the Setup Wizard card on Tools.
+	 *
+	 * @var string
+	 */
+	public const HIDE_OPTION = 'updatebee_hide_setup_wizard';
 
 	/**
 	 * Register wizard hooks.
@@ -44,6 +52,14 @@ class Init {
 		}
 
 		$tab = Functions::get_admin_tab();
+		if ( self::is_hidden() ) {
+			if ( 'wizard' === $tab ) {
+				wp_safe_redirect( Functions::get_settings_url( Feature_Visibility::get_default_tab() ) );
+				exit;
+			}
+			return;
+		}
+
 		if ( 'wizard' === $tab ) {
 			if ( ! State::is_in_progress() ) {
 				State::start( 'policy' );
@@ -91,6 +107,45 @@ class Init {
 	 */
 	public static function get_url(): string {
 		return Functions::get_settings_url( 'wizard' );
+	}
+
+	/**
+	 * Whether the Setup Wizard card has been hidden by the user.
+	 *
+	 * @return bool
+	 */
+	public static function is_hidden(): bool {
+		return (bool) get_site_option( self::HIDE_OPTION, false );
+	}
+
+	/**
+	 * Persist the Setup Wizard card hide flag and close an in-progress run.
+	 *
+	 * @return bool True when the option is saved.
+	 */
+	public static function hide(): bool {
+		$saved = (bool) update_site_option( self::HIDE_OPTION, 1 );
+		if ( State::is_in_progress() ) {
+			State::skip();
+		}
+
+		return $saved;
+	}
+
+	/**
+	 * Clear the Setup Wizard hide flag so the card can appear again.
+	 */
+	public static function clear_hide(): void {
+		delete_site_option( self::HIDE_OPTION );
+	}
+
+	/**
+	 * Whether the Tools Setup Wizard card should be shown.
+	 *
+	 * @return bool
+	 */
+	public static function should_show_card(): bool {
+		return ! self::is_hidden();
 	}
 
 	/**

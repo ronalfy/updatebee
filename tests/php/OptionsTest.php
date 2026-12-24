@@ -10,6 +10,7 @@ namespace UpdateBee\Tests;
 use Brain\Monkey\Functions as MonkeyFunctions;
 use UpdateBee\Admin\Migrate\CompanionAutoUpdate;
 use UpdateBee\Admin\Migrate\EasyUpdatesManager;
+use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Branding;
 use UpdateBee\Options;
 
@@ -254,6 +255,10 @@ class OptionsTest extends TestCase {
 			->once()
 			->with( CompanionAutoUpdate::HIDE_OPTION )
 			->andReturn( true );
+		MonkeyFunctions\expect( 'delete_site_option' )
+			->once()
+			->with( Wizard_Init::HIDE_OPTION )
+			->andReturn( true );
 
 		Options::reset_options();
 
@@ -366,6 +371,23 @@ class OptionsTest extends TestCase {
 
 		// Brain Monkey expectations above are the assertions for this test.
 		$this->addToAssertionCount( 3 );
+	}
+
+	/**
+	 * Unhiding the Setup Wizard clears the hide flag without writing options.
+	 */
+	public function test_unhide_setup_wizard_clears_hide_flag_without_wiping_options() {
+		$this->stub_option_helpers();
+		MonkeyFunctions\expect( 'update_site_option' )->never();
+		MonkeyFunctions\expect( 'delete_site_option' )
+			->once()
+			->with( Wizard_Init::HIDE_OPTION )
+			->andReturn( true );
+
+		Options::unhide_setup_wizard();
+
+		// Brain Monkey expectations above are the assertions for this test.
+		$this->addToAssertionCount( 2 );
 	}
 
 	/**
