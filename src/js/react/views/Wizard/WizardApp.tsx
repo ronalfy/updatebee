@@ -150,6 +150,7 @@ const WizardLayout = ( props: {
 	const [ busy, setBusy ] = useState( false );
 	const [ continueBusy, setContinueBusy ] = useState( false );
 	const [ error, setError ] = useState( '' );
+	const [ errorAttempt, setErrorAttempt ] = useState( 0 );
 	const [ furthestStep, setFurthestStep ] = useState< WizardStep >(
 		furthestFromWizard( data.wizard )
 	);
@@ -175,6 +176,11 @@ const WizardLayout = ( props: {
 		setFurthestStep( furthest );
 	}, [] );
 
+	const showError = useCallback( ( message: string ) => {
+		setError( message );
+		setErrorAttempt( ( attempt ) => attempt + 1 );
+	}, [] );
+
 	useEffect( () => {
 		const furthest = WIZARD_STEPS.indexOf( savedStepRef.current );
 		if ( currentIndex > furthest ) {
@@ -191,7 +197,7 @@ const WizardLayout = ( props: {
 				rememberProgress( saved );
 				await navigate( { to: `/${ saved.step }` } );
 			} catch ( caught ) {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -204,7 +210,7 @@ const WizardLayout = ( props: {
 				setBusy( false );
 			}
 		},
-		[ navigate, rememberProgress ]
+		[ navigate, rememberProgress, showError ]
 	);
 
 	const handleSkip = useCallback( async () => {
@@ -214,7 +220,7 @@ const WizardLayout = ( props: {
 			const url = await skipWizard();
 			window.location.assign( url );
 		} catch ( caught ) {
-			setError(
+			showError(
 				wizardErrorMessage(
 					caught,
 					__(
@@ -225,7 +231,7 @@ const WizardLayout = ( props: {
 			);
 			setBusy( false );
 		}
-	}, [] );
+	}, [ showError ] );
 
 	const handleSkipStep = useCallback( async () => {
 		setBusy( true );
@@ -242,7 +248,7 @@ const WizardLayout = ( props: {
 			rememberProgress( saved );
 			await navigate( { to: `/${ saved.step }` } );
 		} catch ( caught ) {
-			setError(
+			showError(
 				wizardErrorMessage(
 					caught,
 					'security' === currentStep
@@ -260,7 +266,7 @@ const WizardLayout = ( props: {
 			return;
 		}
 		setBusy( false );
-	}, [ currentStep, methods, navigate, rememberProgress ] );
+	}, [ currentStep, methods, navigate, rememberProgress, showError ] );
 
 	const handleContinue = useCallback( async () => {
 		setBusy( true );
@@ -277,7 +283,7 @@ const WizardLayout = ( props: {
 			if ( 'scheduling' === currentStep ) {
 				const scheduling = methods.getValues( 'scheduling' );
 				if ( ! hasRunnableDays( scheduling ) ) {
-					setError(
+					showError(
 						__(
 							'Choose at least one day for automatic updates.',
 							'updatebee'
@@ -297,7 +303,7 @@ const WizardLayout = ( props: {
 					methods.getValues( 'notifications' )
 				);
 				if ( ! recipientsAreValid( notifications.recipients ) ) {
-					setError(
+					showError(
 						__(
 							'One or more email addresses are invalid.',
 							'updatebee'
@@ -309,7 +315,7 @@ const WizardLayout = ( props: {
 					notificationsNeedRecipients( notifications ) &&
 					0 === notifications.recipients.length
 				) {
-					setError(
+					showError(
 						__(
 							'Enter at least one email address for UpdateBee notifications.',
 							'updatebee'
@@ -342,7 +348,7 @@ const WizardLayout = ( props: {
 					security.keywordsEnabled &&
 					! hasKeywords( security.keywords )
 				) {
-					setError(
+					showError(
 						__(
 							'Enter at least one security keyword.',
 							'updatebee'
@@ -354,7 +360,7 @@ const WizardLayout = ( props: {
 					security.scanEnabled &&
 					0 === security.scanDaysList.length
 				) {
-					setError(
+					showError(
 						__(
 							'Choose at least one day for security scanning.',
 							'updatebee'
@@ -375,7 +381,7 @@ const WizardLayout = ( props: {
 			}
 		} catch ( caught ) {
 			if ( 'policy' === currentStep ) {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -385,7 +391,7 @@ const WizardLayout = ( props: {
 					)
 				);
 			} else if ( 'scheduling' === currentStep ) {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -395,7 +401,7 @@ const WizardLayout = ( props: {
 					)
 				);
 			} else if ( 'notifications' === currentStep ) {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -405,7 +411,7 @@ const WizardLayout = ( props: {
 					)
 				);
 			} else if ( 'security' === currentStep ) {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -415,7 +421,7 @@ const WizardLayout = ( props: {
 					)
 				);
 			} else {
-				setError(
+				showError(
 					wizardErrorMessage(
 						caught,
 						__(
@@ -436,6 +442,7 @@ const WizardLayout = ( props: {
 		methods,
 		navigate,
 		rememberProgress,
+		showError,
 	] );
 
 	return (
@@ -464,6 +471,8 @@ const WizardLayout = ( props: {
 					void handleSkipStep();
 				} }
 				onReload={ onReload }
+				error={ error }
+				errorAttempt={ errorAttempt }
 			>
 				{ error && (
 					<p className="updatebee-wizard__error" role="alert">
