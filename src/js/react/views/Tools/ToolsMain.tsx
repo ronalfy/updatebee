@@ -1008,7 +1008,7 @@ const ToolsMain = () => {
 					<Card.Content className="updatebee-tools-card-content">
 						<p className="updatebee-tools-card-description">
 							{ __(
-								'Download these UpdateBee settings as a JSON file, or import a file from another site, including its UpdateBee update policies. The Slack/Discord webhook URLs are not included and are not changed on import.',
+								'Download these UpdateBee settings as a JSON file, or import a file from another site, including its UpdateBee update policies. The Slack/Discord webhook URLs are not included and are not changed on import. Any saved Webhooks are also not included and are not changed on import.',
 								'updatebee'
 							) }
 						</p>
@@ -1308,7 +1308,7 @@ const ToolsMain = () => {
 						{ ! halt.active && (
 							<p className="updatebee-tools-card-actions">
 								{ __(
-									'This setting is currently off (i.e., updates are not paused, blocked, or halted).',
+									'This setting is currently off.',
 									'updatebee'
 								) }
 							</p>
