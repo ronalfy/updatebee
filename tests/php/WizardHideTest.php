@@ -8,6 +8,7 @@
 namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
+use UpdateBee\Admin\Ajax;
 use UpdateBee\Admin\Templates\Tools;
 use UpdateBee\Admin\Wizard\Init as Wizard_Init;
 use UpdateBee\Admin\Wizard\State;
@@ -189,6 +190,112 @@ class WizardHideTest extends TestCase {
 	}
 
 	/**
+	 * A failed hide write leaves the card visible.
+	 */
+	public function test_hide_returns_false_when_the_write_fails(): void {
+		$this->stub_helpers();
+		MonkeyFunctions\when( 'update_site_option' )->justReturn( false );
+
+		$this->assertFalse( Wizard_Init::hide() );
+		$this->assertFalse( Wizard_Init::is_hidden() );
+		$this->assertTrue( Wizard_Init::should_show_card() );
+		$this->assertTrue( Tools::get_script_data()['showSetupWizard'] );
+	}
+
+	/**
+	 * Hiding an already-hidden card is success even when the option is unchanged.
+	 */
+	public function test_hide_succeeds_when_the_card_is_already_hidden(): void {
+		$this->stub_helpers();
+		$this->site_options[ Wizard_Init::HIDE_OPTION ] = 1;
+		MonkeyFunctions\when( 'update_site_option' )->justReturn( false );
+
+		$this->assertTrue( Wizard_Init::hide() );
+		$this->assertTrue( Wizard_Init::is_hidden() );
+		$this->assertFalse( Wizard_Init::should_show_card() );
+	}
+
+	/**
+	 * Ajax reports a failed hide instead of removing the card.
+	 */
+	public function test_hide_setup_wizard_reports_failure_when_the_write_fails(): void {
+		$this->stub_helpers();
+		$this->stub_ajax_helpers();
+		MonkeyFunctions\when( 'update_site_option' )->justReturn( false );
+
+		$sent = null;
+		MonkeyFunctions\when( 'wp_send_json_error' )->alias(
+			static function ( $data = null ) use ( &$sent ) {
+				$sent = $data;
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Test double, not rendered output.
+				throw new \RuntimeException( 'error' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_send_json_success' )->alias(
+			static function (): void {
+				throw new \RuntimeException( 'success' );
+			}
+		);
+
+		$_POST = array(
+			'nonce' => 'test',
+		);
+
+		try {
+			( new Ajax() )->hide_setup_wizard();
+			$this->fail( 'A failed hide should stop the request.' );
+		} catch ( \RuntimeException $exception ) {
+			$this->assertSame( 'error', $exception->getMessage() );
+		}
+
+		$this->assertIsArray( $sent );
+		$this->assertSame( 'The setup wizard could not be hidden.', $sent['message'] );
+		$this->assertFalse( Wizard_Init::is_hidden() );
+		$this->assertTrue( Wizard_Init::should_show_card() );
+	}
+
+	/**
+	 * Ajax treats an already-hidden card as success.
+	 */
+	public function test_hide_setup_wizard_succeeds_when_the_card_is_already_hidden(): void {
+		$this->stub_helpers();
+		$this->stub_ajax_helpers();
+		$this->site_options[ Wizard_Init::HIDE_OPTION ] = 1;
+		MonkeyFunctions\when( 'update_site_option' )->justReturn( false );
+
+		$sent = null;
+		MonkeyFunctions\when( 'wp_send_json_success' )->alias(
+			static function ( $data = null ) use ( &$sent ) {
+				$sent = $data;
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Test double, not rendered output.
+				throw new \RuntimeException( 'success' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_send_json_error' )->alias(
+			static function (): void {
+				throw new \RuntimeException( 'error' );
+			}
+		);
+
+		$_POST = array(
+			'nonce' => 'test',
+		);
+
+		try {
+			( new Ajax() )->hide_setup_wizard();
+			$this->fail( 'A successful hide should stop the request.' );
+		} catch ( \RuntimeException $exception ) {
+			$this->assertSame( 'success', $exception->getMessage() );
+		}
+
+		$this->assertIsArray( $sent );
+		$this->assertSame( 'The setup wizard will no longer be shown.', $sent['message'] );
+		$this->assertTrue( Wizard_Init::is_hidden() );
+	}
+
+	/**
 	 * Stub option storage and helpers used by the Tools payload.
 	 */
 	private function stub_helpers(): void {
@@ -263,5 +370,13 @@ class WizardHideTest extends TestCase {
 		);
 		MonkeyFunctions\when( 'is_plugin_active' )->justReturn( false );
 		MonkeyFunctions\when( 'wp_timezone_string' )->justReturn( 'UTC' );
+	}
+
+	/**
+	 * Stub capability and nonce checks used by the hide Ajax handler.
+	 */
+	private function stub_ajax_helpers(): void {
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
+		MonkeyFunctions\when( 'check_ajax_referer' )->justReturn( true );
 	}
 }

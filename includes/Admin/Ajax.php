@@ -2914,7 +2914,13 @@ class Ajax {
 
 		check_ajax_referer( 'updatebee-hide-setup-wizard', 'nonce' );
 
-		Wizard_Init::hide();
+		if ( ! Wizard_Init::hide() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'The setup wizard could not be hidden.', 'updatebee' ),
+				)
+			);
+		}
 
 		wp_send_json_success(
 			array(

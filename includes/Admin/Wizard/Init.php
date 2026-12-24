@@ -121,15 +121,22 @@ class Init {
 	/**
 	 * Persist the Setup Wizard card hide flag and close an in-progress run.
 	 *
-	 * @return bool True when the option is saved.
+	 * The update_site_option() function returns false both when the value is unchanged and when the write fails.
+	 * An already-hidden card is treated as success.
+	 *
+	 * @return bool True when the card is hidden.
 	 */
 	public static function hide(): bool {
-		$saved = (bool) update_site_option( self::HIDE_OPTION, 1 );
+		$saved = update_site_option( self::HIDE_OPTION, 1 );
+		if ( ! $saved && ! self::is_hidden() ) {
+			return false;
+		}
+
 		if ( State::is_in_progress() ) {
 			State::skip();
 		}
 
-		return $saved;
+		return true;
 	}
 
 	/**
