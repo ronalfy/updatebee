@@ -1,6 +1,7 @@
 /**
  * Shared setup wizard chrome: header, stepper, body, and footer.
  */
+import { useEffect, useRef } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import type { ReactNode } from 'react';
 import { StepIcon } from './WizardIcons';
@@ -26,7 +27,19 @@ type WizardChromeProps = {
 	onContinue?: () => void;
 	onSkipStep?: () => void;
 	onReload?: () => void;
+	error?: string;
 	children: ReactNode;
+};
+
+/**
+ * Reset the wizard body to the top when it is already scrolled.
+ *
+ * @param body Wizard body scroll container.
+ */
+const scrollWizardBodyToTop = ( body: HTMLDivElement | null ): void => {
+	if ( body && body.scrollTop > 0 ) {
+		body.scrollTop = 0;
+	}
 };
 
 /**
@@ -45,6 +58,7 @@ type WizardChromeProps = {
  * @param props.onContinue       Continue handler.
  * @param props.onSkipStep       Skip the current optional step.
  * @param props.onReload         Hidden reload handler.
+ * @param props.error            Step error shown at the top of the body.
  * @param props.children         Step body.
  */
 const WizardChrome = ( props: WizardChromeProps ) => {
@@ -61,10 +75,22 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 		onContinue,
 		onSkipStep,
 		onReload,
+		error = '',
 		children,
 	} = props;
 	const currentIndex = WIZARD_STEPS.indexOf( currentStep );
 	const savedIndex = WIZARD_STEPS.indexOf( savedStep );
+	const bodyRef = useRef< HTMLDivElement >( null );
+
+	useEffect( () => {
+		scrollWizardBodyToTop( bodyRef.current );
+	}, [ currentStep ] );
+
+	useEffect( () => {
+		if ( '' !== error ) {
+			scrollWizardBodyToTop( bodyRef.current );
+		}
+	}, [ error ] );
 
 	return (
 		<div className="updatebee-wizard">
@@ -124,7 +150,9 @@ const WizardChrome = ( props: WizardChromeProps ) => {
 					);
 				} ) }
 			</nav>
-			<div className="updatebee-wizard__body">{ children }</div>
+			<div className="updatebee-wizard__body" ref={ bodyRef }>
+				{ children }
+			</div>
 			<footer className="updatebee-wizard__footer">
 				<p>{ __( 'Takes about 2 minutes', 'updatebee' ) }</p>
 				<div className="updatebee-wizard__footer-actions">

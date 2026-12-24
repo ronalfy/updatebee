@@ -464,6 +464,7 @@ const WizardLayout = ( props: {
 					void handleSkipStep();
 				} }
 				onReload={ onReload }
+				error={ error }
 			>
 				{ error && (
 					<p className="updatebee-wizard__error" role="alert">
