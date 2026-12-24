@@ -641,13 +641,7 @@ class Logs {
 		try {
 			do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
 		} catch ( \Throwable $thrown ) {
-			// The current-filter global is public. Hook nesting stays as WordPress left it: those fields are private.
-			if ( $had_current_filter ) {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the public current-filter stack a thrown listener left pushed.
-				$GLOBALS['wp_current_filter'] = $current_filter;
-			} else {
-				unset( $GLOBALS['wp_current_filter'] );
-			}
+			self::restore_current_filter_after_log_listener( $had_current_filter, $current_filter );
 			unset( $thrown );
 		}
 
@@ -671,6 +665,27 @@ class Logs {
 		}
 
 		self::$current_updates[] = $entry;
+	}
+
+	/**
+	 * Restore the public current-filter stack after a log listener throws.
+	 *
+	 * Hook nesting stays as WordPress left it: those fields are private. A
+	 * listener may create the global, so this checks the stack after the throw.
+	 *
+	 * @param bool  $had_current_filter Whether the global existed before the listener ran.
+	 * @param mixed $current_filter     Stack captured before the listener ran.
+	 */
+	private static function restore_current_filter_after_log_listener( bool $had_current_filter, $current_filter ): void {
+		if ( $had_current_filter ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the public current-filter stack a thrown listener left pushed.
+			$GLOBALS['wp_current_filter'] = $current_filter;
+			return;
+		}
+
+		if ( array_key_exists( 'wp_current_filter', $GLOBALS ) ) {
+			unset( $GLOBALS['wp_current_filter'] );
+		}
 	}
 
 	/**
