@@ -249,7 +249,7 @@ const LogsSettingsDrawer = ( props: LogsSettingsDrawerProps ) => {
 								/>
 								<ToggleControl
 									label={ __(
-										'Skip delayed updates',
+										'Skip delayed updates in Slack',
 										'updatebee'
 									) }
 									checked={ draftSettings.slackSkipDelayed }
@@ -299,7 +299,7 @@ const LogsSettingsDrawer = ( props: LogsSettingsDrawerProps ) => {
 								/>
 								<ToggleControl
 									label={ __(
-										'Skip delayed updates',
+										'Skip delayed updates in Discord',
 										'updatebee'
 									) }
 									checked={ draftSettings.discordSkipDelayed }
