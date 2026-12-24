@@ -999,13 +999,13 @@ const ToolsMain = () => {
 				<Card.Root className="updatebee-tools-card">
 					<Card.Header>
 						<Card.Title>
-							{ __( 'Import and Export Settings', 'updatebee' ) }
+							{ __( 'Import and Export All Site Settings', 'updatebee' ) }
 						</Card.Title>
 					</Card.Header>
 					<Card.Content className="updatebee-tools-card-content">
 						<p className="updatebee-tools-card-description">
 							{ __(
-								'Download these settings as a JSON file, or import a file from another site. The Slack webhook URL is not included and is not changed on import.',
+								'Download these UpdateBee settings as a JSON file, or import a file from another site, including its UpdateBee update policies. The Slack/Discord webhook URLs are not included and are not changed on import.',
 								'updatebee'
 							) }
 						</p>
@@ -1038,13 +1038,13 @@ const ToolsMain = () => {
 				<Card.Root className="updatebee-tools-card">
 					<Card.Header>
 						<Card.Title>
-							{ __( 'Import and Export Policy', 'updatebee' ) }
+							{ __( 'Import and Export Update Policy', 'updatebee' ) }
 						</Card.Title>
 					</Card.Header>
 					<Card.Content className="updatebee-tools-card-content">
 						<p className="updatebee-tools-card-description">
 							{ __(
-								'Copy update rules to another site. Notification settings, branding, notes, and one-off version skips stay on each site.',
+								'This includes the Update policy only, and not specific UpdateBee settings. Copy update rules to another site. Preview the policy before applying it on a new site.',
 								'updatebee'
 							) }
 						</p>
@@ -1299,6 +1299,11 @@ const ToolsMain = () => {
 								</Button>
 							) }
 						</p>
+						{ ! halt.active && (
+							<p className="updatebee-tools-card-actions">
+								{__( 'This setting is currently off (i.e., updates are not paused, blocked, or halted).', 'updatebee' )}
+							</p>
+						) }
 					</Card.Content>
 				</Card.Root>
 				<Card.Root className="updatebee-tools-card">

@@ -515,14 +515,14 @@ const AdvancedMain = () => {
 					<Card.Content className="updatebee-advanced-card-content">
 						<p className="updatebee-advanced-card-description">
 							{ __(
-								'Automatic plugin and theme updates are skipped when the package has not been tested with this site’s WordPress version.',
+								'Automatic plugin and theme updates are skipped when the item has not been tested with this site’s version of WordPress.',
 								'updatebee'
 							) }
 						</p>
 						<div className="updatebee-advanced-card-field">
 							<ToggleControl
 								label={ __(
-									'Block untested updates',
+									'Block Untested Updates (Not Recommended)',
 									'updatebee'
 								) }
 								checked={ blockUntestedUpdates }
@@ -531,7 +531,7 @@ const AdvancedMain = () => {
 									setBlockUntestedUpdates( checked );
 								} }
 								help={ __(
-									'Individual plugins and themes can still allow untested updates from their own settings.',
+									'Block updates that are not marked as tested with this site’s version of WordPress. This is not recommended, as it may block updates that are actually safe to install, and may produce false positives in third-party plugins and themes.',
 									'updatebee'
 								) }
 							/>
