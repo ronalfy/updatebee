@@ -543,6 +543,230 @@ class CronScheduleTest extends TestCase {
 	}
 
 	/**
+	 * Repair keeps a pending one-off check beside the restored recurring event.
+	 */
+	public function test_sync_saved_schedules_keeps_a_pending_one_off_check(): void {
+		$one_off   = 1900000000;
+		$timestamp = 2000000000;
+		$options   = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'weekly',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array( 1, 2, 3, 4, 5, 6, 7 ),
+			),
+		);
+		$events    = array(
+			$one_off   => array(
+				'wp_version_check' => array(
+					'one-off' => array(
+						'schedule' => '',
+						'args'     => array(),
+					),
+				),
+			),
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 2, $queued );
+		$this->assertContains( 'updatebee-weekly', array_column( $queued, 'schedule' ) );
+		$this->assertContains( '', array_column( $queued, 'schedule' ) );
+		$this->assertArrayHasKey( $one_off, $events );
+		$this->assertSame( '', $events[ $one_off ]['wp_version_check']['event']['schedule'] );
+		$this->assertTrue( Updates_Cron::saved_event_is_queued( Updates_Cron::CONTEXT_CORE ) );
+	}
+
+	/**
+	 * A failed replacement restores the previous recurring event and one-off check.
+	 */
+	public function test_sync_saved_schedules_restores_the_queue_when_replacement_fails(): void {
+		$one_off   = 1900000000;
+		$timestamp = 2000000000;
+		$options   = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$events    = array(
+			$one_off   => array(
+				'wp_version_check' => array(
+					'one-off' => array(
+						'schedule' => '',
+						'args'     => array(),
+					),
+				),
+			),
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => 1,
+		);
+		$this->stub_cron_storage( $state );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 2, $queued );
+		$this->assertContains( 'twicedaily', array_column( $queued, 'schedule' ) );
+		$this->assertContains( '', array_column( $queued, 'schedule' ) );
+		$this->assertSame( 'twicedaily', $events[ $timestamp ]['wp_version_check']['event']['schedule'] );
+		$this->assertSame( '', $events[ $one_off ]['wp_version_check']['event']['schedule'] );
+		$this->assertFalse( Updates_Cron::saved_event_is_queued( Updates_Cron::CONTEXT_CORE ) );
+	}
+
+	/**
+	 * Repair on a subsite request changes only the main-site queue.
+	 */
+	public function test_sync_saved_schedules_repairs_only_the_main_site_queue(): void {
+		$blog_id        = 4;
+		$main_timestamp = 2000000000;
+		$sub_timestamp  = 2000003600;
+		$options        = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$queues         = array(
+			1 => array(
+				$main_timestamp => array(
+					'wp_version_check' => array(
+						'event' => array(
+							'schedule' => 'twicedaily',
+							'args'     => array(),
+						),
+					),
+				),
+			),
+			4 => array(
+				$sub_timestamp => array(
+					'wp_version_check' => array(
+						'event' => array(
+							'schedule' => 'twicedaily',
+							'args'     => array(),
+						),
+					),
+				),
+			),
+		);
+		$state          = array(
+			'options'        => &$options,
+			'queues'         => &$queues,
+			'blog_id'        => &$blog_id,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_multisite_cron_storage( $state );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$this->assertSame( 4, $blog_id );
+		$main_queued = $this->hook_events( $queues[1], 'wp_version_check' );
+		$this->assertCount( 1, $main_queued );
+		$this->assertSame( 'updatebee-daily', $main_queued[0]['schedule'] );
+		$sub_queued = $this->hook_events( $queues[4], 'wp_version_check' );
+		$this->assertCount( 1, $sub_queued );
+		$this->assertSame( 'twicedaily', $sub_queued[0]['schedule'] );
+		$this->assertArrayHasKey( $sub_timestamp, $queues[4] );
+	}
+
+	/**
+	 * A throw during repair still restores the subsite request.
+	 */
+	public function test_sync_saved_schedules_restores_the_subsite_when_repair_throws(): void {
+		$blog_id        = 4;
+		$main_timestamp = 2000000000;
+		$options        = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$queues         = array(
+			1 => array(
+				$main_timestamp => array(
+					'wp_version_check' => array(
+						'event' => array(
+							'schedule' => 'twicedaily',
+							'args'     => array(),
+						),
+					),
+				),
+			),
+			4 => array(),
+		);
+		$state          = array(
+			'options'        => &$options,
+			'queues'         => &$queues,
+			'blog_id'        => &$blog_id,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+			'throw_on_main'  => true,
+		);
+		$this->stub_multisite_cron_storage( $state );
+
+		try {
+			Updates_Cron::sync_saved_schedules();
+			$this->fail( 'Repair should throw from the main-site queue read.' );
+		} catch ( \RuntimeException $exception ) {
+			$this->assertSame( 'Main-site cron queue could not be read.', $exception->getMessage() );
+		}
+
+		$this->assertSame( 4, $blog_id );
+		$this->assertSame( 'twicedaily', $queues[1][ $main_timestamp ]['wp_version_check']['event']['schedule'] );
+	}
+
+	/**
 	 * A saved weekly schedule stays editable when an immediate check is queued beside it.
 	 */
 	public function test_saved_weekly_payload_keeps_saved_values_when_one_off_check_is_queued(): void {
@@ -1091,6 +1315,9 @@ class CronScheduleTest extends TestCase {
 		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
 			static function ( $timestamp, $schedule, $hook, $args = array() ) use ( &$state ) {
 				if ( ! empty( $state['schedule_fails'] ) ) {
+					if ( is_int( $state['schedule_fails'] ) ) {
+						--$state['schedule_fails'];
+					}
 					return false;
 				}
 				if ( ! is_array( $args ) ) {
@@ -1111,6 +1338,112 @@ class CronScheduleTest extends TestCase {
 				}
 				$signature = array() === $args ? 'event' : md5( serialize( $args ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
 				$state['events'][ (int) $timestamp ][ $hook ][ $signature ] = array(
+					'schedule' => '',
+					'args'     => $args,
+				);
+				return true;
+			}
+		);
+	}
+
+	/**
+	 * Stub per-site cron queues and blog switching for network repair.
+	 *
+	 * @param array<string, mixed> $state Mutable option, queue, and blog state.
+	 */
+	private function stub_multisite_cron_storage( array &$state ): void {
+		$this->stub_time_helpers();
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( true );
+		MonkeyFunctions\when( 'get_main_site_id' )->justReturn( 1 );
+		MonkeyFunctions\when( 'get_current_blog_id' )->alias(
+			static function () use ( &$state ) {
+				return (int) $state['blog_id'];
+			}
+		);
+		MonkeyFunctions\when( 'switch_to_blog' )->alias(
+			static function ( $site_id ) use ( &$state ) {
+				$state['blog_id'] = (int) $site_id;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'restore_current_blog' )->alias(
+			static function () use ( &$state ) {
+				$state['blog_id'] = 4;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_parse_args' )->alias(
+			static function ( $args, $defaults ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				if ( ! is_array( $defaults ) ) {
+					$defaults = array();
+				}
+				return array_merge( $defaults, $args );
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( &$state ) {
+				return array_key_exists( $key, $state['options'] ) ? $state['options'][ $key ] : $default_value;
+			}
+		);
+		MonkeyFunctions\when( '_get_cron_array' )->alias(
+			static function () use ( &$state ) {
+				$blog_id = (int) $state['blog_id'];
+				if ( ! empty( $state['throw_on_main'] ) && 1 === $blog_id ) {
+					throw new \RuntimeException( 'Main-site cron queue could not be read.' );
+				}
+
+				return isset( $state['queues'][ $blog_id ] ) && is_array( $state['queues'][ $blog_id ] )
+					? $state['queues'][ $blog_id ]
+					: array();
+			}
+		);
+		MonkeyFunctions\when( 'wp_unschedule_hook' )->alias(
+			static function ( $hook ) use ( &$state ) {
+				$blog_id = (int) $state['blog_id'];
+				$cleared = 0;
+				if ( ! isset( $state['queues'][ $blog_id ] ) || ! is_array( $state['queues'][ $blog_id ] ) ) {
+					return 0;
+				}
+
+				foreach ( $state['queues'][ $blog_id ] as $timestamp => $hooks ) {
+					if ( is_array( $hooks ) && isset( $hooks[ $hook ] ) ) {
+						unset( $state['queues'][ $blog_id ][ $timestamp ][ $hook ] );
+						if ( array() === $state['queues'][ $blog_id ][ $timestamp ] ) {
+							unset( $state['queues'][ $blog_id ][ $timestamp ] );
+						}
+						++$cleared;
+					}
+				}
+
+				return $cleared;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_event' )->alias(
+			static function ( $timestamp, $schedule, $hook, $args = array() ) use ( &$state ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$blog_id   = (int) $state['blog_id'];
+				$signature = array() === $args ? 'event' : md5( serialize( $args ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+				$state['queues'][ $blog_id ][ (int) $timestamp ][ $hook ][ $signature ] = array(
+					'schedule' => (string) $schedule,
+					'args'     => $args,
+				);
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_schedule_single_event' )->alias(
+			static function ( $timestamp, $hook, $args = array() ) use ( &$state ) {
+				if ( ! is_array( $args ) ) {
+					$args = array();
+				}
+				$blog_id   = (int) $state['blog_id'];
+				$signature = array() === $args ? 'event' : md5( serialize( $args ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+				$state['queues'][ $blog_id ][ (int) $timestamp ][ $hook ][ $signature ] = array(
 					'schedule' => '',
 					'args'     => $args,
 				);

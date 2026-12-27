@@ -508,6 +508,60 @@ class Updates_Cron {
 	}
 
 	/**
+	 * Replace a drifted recurring event and keep any pending one-off checks.
+	 *
+	 * A failed replacement restores the previous hook queue, including one-off
+	 * checks and the native recurring event WordPress had put back.
+	 *
+	 * @param string $context plugins|themes|core.
+	 */
+	private static function repair_saved_schedule( string $context ): void {
+		$hook     = self::get_cron_hook( $context );
+		$snapshot = self::snapshot_hook_events( $hook );
+		$one_offs = array();
+		foreach ( $snapshot as $event ) {
+			if ( '' === $event['schedule'] ) {
+				$one_offs[] = $event;
+			}
+		}
+
+		$replaced = self::set_cron_events( $context );
+		if ( $replaced && self::saved_event_is_queued( $context ) && self::restore_one_off_events( $hook, $one_offs ) ) {
+			return;
+		}
+
+		self::restore_hook_events( $hook, $snapshot );
+	}
+
+	/**
+	 * Put pending one-off checks back after a recurring event is replaced.
+	 *
+	 * @param string                                                                       $hook     Cron hook.
+	 * @param array<int, array{timestamp: int, schedule: string, args: array<int, mixed>}> $one_offs Snapshotted one-off events.
+	 * @return bool True when every one-off check is queued again.
+	 */
+	private static function restore_one_off_events( string $hook, array $one_offs ): bool {
+		$occupied = array();
+		foreach ( self::recurring_hook_events( $hook ) as $event ) {
+			$occupied[ $event['timestamp'] ] = true;
+		}
+
+		foreach ( $one_offs as $event ) {
+			$timestamp = (int) $event['timestamp'];
+			if ( isset( $occupied[ $timestamp ] ) ) {
+				continue;
+			}
+
+			$scheduled = wp_schedule_single_event( $timestamp, $hook, $event['args'] );
+			if ( false === $scheduled ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
 	 * Restore saved update schedules after WordPress fills a missing check.
 	 *
 	 * Core queues twicedaily when wp_version_check, wp_update_plugins, or
@@ -530,7 +584,7 @@ class Updates_Cron {
 						continue;
 					}
 
-					self::set_cron_events( $context );
+					self::repair_saved_schedule( $context );
 				}
 			}
 		);
