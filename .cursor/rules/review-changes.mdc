@@ -1,0 +1,10 @@
+---
+description: Leave file changes uncommitted so the user can review and approve them
+alwaysApply: true
+---
+
+# Review changes before finishing
+
+- After editing files, leave the work uncommitted.
+- Do not commit, push, or treat the change as accepted until the user has reviewed the diff and asked to proceed.
+- Point the user at the changed files so they can review them.
