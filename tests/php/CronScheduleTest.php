@@ -372,6 +372,177 @@ class CronScheduleTest extends TestCase {
 	}
 
 	/**
+	 * A saved daily schedule stays on the form when Core has restored twicedaily.
+	 */
+	public function test_saved_daily_payload_keeps_saved_values_when_live_queue_is_twicedaily(): void {
+		$timestamp = strtotime( '2026-12-23 19:34:00 UTC' );
+		$this->assertNotFalse( $timestamp );
+
+		$options = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$events  = array(
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state   = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		$this->stub_payload_helpers();
+
+		$payload = Updates_Cron::get_schedule_payload( Updates_Cron::CONTEXT_CORE );
+
+		$this->assertFalse( $payload['schedule_applied'] );
+		$this->assertSame( 'daily', $payload['schedule'] );
+		$this->assertSame( '03:00', $payload['start_time'] );
+		$this->assertSame( $timestamp, $payload['timestamp'] );
+	}
+
+	/**
+	 * A saved daily schedule replaces a native twicedaily Core check.
+	 */
+	public function test_sync_saved_schedules_restores_daily_core_over_twicedaily(): void {
+		$timestamp = 2000000000;
+		$options   = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$events    = array(
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 1, $queued );
+		$this->assertSame( 'updatebee-daily', $queued[0]['schedule'] );
+		$this->assertTrue( Updates_Cron::saved_event_is_queued( Updates_Cron::CONTEXT_CORE ) );
+		$this->assertSame( 'daily', $options['updatebee_core_cron_schedule']['schedule'] );
+		$this->assertSame( '03:00', $options['updatebee_core_cron_schedule']['start_time'] );
+	}
+
+	/**
+	 * An already matching saved event is left on its current timestamp.
+	 */
+	public function test_sync_saved_schedules_leaves_a_matching_event_unchanged(): void {
+		$timestamp = 2000000000;
+		$options   = array(
+			'updatebee_core_cron_schedule' => array(
+				'schedule'   => 'daily',
+				'day'        => 'sunday',
+				'week'       => '1',
+				'start_time' => '03:00',
+				'day_num'    => '1',
+				'days_list'  => array(),
+			),
+		);
+		$events    = array(
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'updatebee-daily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$this->assertArrayHasKey( $timestamp, $events );
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 1, $queued );
+		$this->assertSame( 'updatebee-daily', $queued[0]['schedule'] );
+	}
+
+	/**
+	 * WordPress keeps its default twicedaily check when no schedule is saved.
+	 */
+	public function test_sync_saved_schedules_leaves_unsaved_twicedaily_alone(): void {
+		$timestamp = 2000000000;
+		$options   = array();
+		$events    = array(
+			$timestamp => array(
+				'wp_version_check' => array(
+					'event' => array(
+						'schedule' => 'twicedaily',
+						'args'     => array(),
+					),
+				),
+			),
+		);
+		$state     = array(
+			'options'        => &$options,
+			'events'         => &$events,
+			'write_fails'    => false,
+			'clear_fails'    => 0,
+			'schedule_fails' => false,
+		);
+		$this->stub_cron_storage( $state );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
+
+		Updates_Cron::sync_saved_schedules();
+
+		$this->assertArrayHasKey( $timestamp, $events );
+		$queued = $this->hook_events( $events, 'wp_version_check' );
+		$this->assertCount( 1, $queued );
+		$this->assertSame( 'twicedaily', $queued[0]['schedule'] );
+		$this->assertArrayNotHasKey( 'updatebee_core_cron_schedule', $options );
+	}
+
+	/**
 	 * A saved weekly schedule stays editable when an immediate check is queued beside it.
 	 */
 	public function test_saved_weekly_payload_keeps_saved_values_when_one_off_check_is_queued(): void {
@@ -825,6 +996,8 @@ class CronScheduleTest extends TestCase {
 	 */
 	private function stub_cron_storage( array &$state ): void {
 		$this->stub_time_helpers();
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_installing' )->justReturn( false );
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(
 			static function ( $args, $defaults ) {
 				if ( ! is_array( $args ) ) {

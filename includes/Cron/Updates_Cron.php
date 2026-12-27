@@ -45,6 +45,8 @@ class Updates_Cron {
 
 		$days_schedule = new Days_Schedule();
 		$days_schedule->run();
+
+		add_action( 'init', array( self::class, 'sync_saved_schedules' ), 20 );
 	}
 
 	/**
@@ -150,6 +152,19 @@ class Updates_Cron {
 		);
 
 		return $options;
+	}
+
+	/**
+	 * Whether a schedule option has been stored for a context.
+	 *
+	 * @param string $context plugins|themes|core.
+	 * @return bool True when a schedule array is stored.
+	 */
+	public static function has_saved_schedule( string $context ): bool {
+		$key    = self::get_option_key( $context );
+		$stored = '' !== $key ? get_site_option( $key, false ) : false;
+
+		return is_array( $stored ) && isset( $stored['schedule'] );
 	}
 
 	/**
@@ -493,6 +508,96 @@ class Updates_Cron {
 	}
 
 	/**
+	 * Restore saved update schedules after WordPress fills a missing check.
+	 *
+	 * Core queues twicedaily when wp_version_check, wp_update_plugins, or
+	 * wp_update_themes is missing. A saved UpdateBee schedule is put back
+	 * when that native event, or no recurring event, is what remains.
+	 */
+	public static function sync_saved_schedules(): void {
+		if ( function_exists( 'wp_installing' ) && wp_installing() ) {
+			return;
+		}
+
+		self::on_schedule_site(
+			static function (): void {
+				foreach ( self::get_contexts() as $context ) {
+					if ( ! self::has_saved_schedule( $context ) ) {
+						continue;
+					}
+
+					if ( self::saved_event_is_queued( $context ) ) {
+						continue;
+					}
+
+					self::set_cron_events( $context );
+				}
+			}
+		);
+	}
+
+	/**
+	 * Run one callback on the site that stores update-check cron.
+	 *
+	 * @param callable $callback Callback to run.
+	 * @return mixed Callback result.
+	 */
+	private static function on_schedule_site( callable $callback ) {
+		if ( self::is_schedule_site() || ! self::can_switch_to_schedule_site() ) {
+			return $callback();
+		}
+
+		switch_to_blog( self::main_site_id() );
+		try {
+			return $callback();
+		} finally {
+			restore_current_blog();
+		}
+	}
+
+	/**
+	 * Whether this request is the site that stores update-check cron.
+	 *
+	 * @return bool True on a single site and on the network's main site.
+	 */
+	private static function is_schedule_site(): bool {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+			return true;
+		}
+
+		$main_site_id = self::main_site_id();
+		if ( $main_site_id <= 0 || ! function_exists( 'get_current_blog_id' ) ) {
+			return true;
+		}
+
+		return get_current_blog_id() === $main_site_id;
+	}
+
+	/**
+	 * Whether the request can move onto the main site and come back.
+	 *
+	 * @return bool True when the switch functions and a main site are available.
+	 */
+	private static function can_switch_to_schedule_site(): bool {
+		return self::main_site_id() > 0
+			&& function_exists( 'switch_to_blog' )
+			&& function_exists( 'restore_current_blog' );
+	}
+
+	/**
+	 * Main site for the current network.
+	 *
+	 * @return int Site ID, or 0 when it cannot be resolved.
+	 */
+	private static function main_site_id(): int {
+		if ( ! function_exists( 'get_main_site_id' ) ) {
+			return 0;
+		}
+
+		return (int) get_main_site_id();
+	}
+
+	/**
 	 * Clear scheduled events for a context hook.
 	 *
 	 * @param string $context plugins|themes|core.
@@ -692,7 +797,7 @@ class Updates_Cron {
 		$live_recurring  = self::earliest_hook_event( self::recurring_hook_events( $cron_hook ) );
 		$pending_one_off = self::earliest_hook_event( self::one_off_hook_events( $cron_hook ) );
 
-		if ( ! $applied && null !== $live_recurring ) {
+		if ( ! $applied && null !== $live_recurring && ! self::has_saved_schedule( $context ) ) {
 			$options['start_time'] = self::local_clock( $live_recurring['timestamp'] );
 			if ( 'twicedaily' === $live_recurring['schedule'] ) {
 				$options['schedule'] = 'twelve-hours';
